@@ -926,4 +926,7 @@ function UI.newWindow(opts)
 end
 
 UI.new = UI.newWindow
+UI.Theme = THEME
+UI.Registry = _uiRegistry
+UI.ApplyTheme = ApplyTheme
 return UI
