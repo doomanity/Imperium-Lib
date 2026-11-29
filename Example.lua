@@ -4,6 +4,8 @@ local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/doomanity/
 local win = UI.newWindow({
     Title = "Imperium",
     Mode = "glass",                    -- "glass" or "solid"
+    Neon = true,                       -- glow + light running around the border
+    NeonSpeed = 4,                     -- seconds per lap
     -- Logo = "rbxassetid://0",        -- optional, replaces the drawn emblem
     -- ToggleKey = Enum.KeyCode.Insert, -- default RightShift, false disables it
 })
@@ -38,6 +40,8 @@ theme:AddDropdown({
     Name = "Style", Values = { "glass", "solid" }, Default = win:GetMode(),
     Callback = function(m) win:SetMode(m) end,
 })
+theme:AddToggle({ Name = "Neon border", Default = true, Callback = function(on) win:SetNeon(on) end })
+theme:AddSlider({ Name = "Neon speed", Min = 1, Max = 10, Default = 4, Suffix = "s", Callback = function(v) win:SetNeonSpeed(v) end })
 theme:AddColorPicker({
     Name = "Accent",
     Default = UI.Theme.accent,

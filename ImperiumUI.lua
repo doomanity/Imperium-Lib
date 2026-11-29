@@ -10,6 +10,7 @@
 
 local UIS = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
+local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 
@@ -268,6 +269,42 @@ function UI.newWindow(opts)
     local innerBorder = mk("Frame", { Position = OFF(4, 4), Size = U2(1, -8, 1, -8), BackgroundTransparency = 1 }, root)
     stroke(innerBorder, "gold", 1, 0.55)
 
+    -- neon: soft glow layers outside the border + a light that runs around it
+    local neonOn = opts.Neon ~= false
+    local neonSpeed = opts.NeonSpeed or 4 -- seconds per lap
+    local glow = {}
+    for i = 1, 4 do
+        local g = mk("Frame", {
+            Position = OFF(-i, -i), Size = U2(1, i * 2, 1, i * 2), BackgroundTransparency = 1, Visible = neonOn,
+        }, root)
+        local gs = mk("UIStroke", {
+            Thickness = 1, Transparency = 0.45 + i * 0.12,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter,
+        }, g)
+        reg(gs, function(o) o.Color = THEME.accent end)
+        glow[i] = g
+    end
+    local runner = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = neonOn }, root)
+    local runStroke = mk("UIStroke", {
+        Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter,
+    }, runner)
+    reg(runStroke, function(o) o.Color = THEME.accent:Lerp(Color3.new(1, 1, 1), 0.35) end)
+    local runGrad = mk("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.72, 1),
+            NumberSequenceKeypoint.new(0.93, 0.15),
+            NumberSequenceKeypoint.new(1, 0),
+        }),
+    }, runStroke)
+    local angle = 0
+    connect(RunService.RenderStepped, function(dt)
+        if neonOn and root.Visible then
+            angle = (angle + dt * 360 / math.max(neonSpeed, 0.1)) % 360
+            runGrad.Rotation = angle
+        end
+    end)
+
     -- popups (dropdown lists, colour picker) sit above the window
     local overlay = mk("Frame", { Name = "Overlay", Visible = true, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 10 }, gui)
 
@@ -305,7 +342,26 @@ function UI.newWindow(opts)
     local headLine = mk("Frame", { Position = OFF(11, 37), Size = U2(1, -22, 0, 1), BorderSizePixel = 0 }, root)
     reg(headLine, function(o) o.BackgroundColor3 = gold() end)
 
-    local tabBar = mk("Frame", { Position = OFF(15, 48), Size = U2(1, -30, 0, 23), BackgroundTransparency = 1 }, root)
+    -- tab bar scrolls sideways when the tabs don't fit
+    local tabBar = mk("ScrollingFrame", {
+        Position = OFF(13, 46), Size = U2(1, -26, 0, 33), BackgroundTransparency = 1, BorderSizePixel = 0,
+        ScrollingDirection = Enum.ScrollingDirection.X, CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.X, ScrollBarThickness = 3,
+        HorizontalScrollBarInset = Enum.ScrollBarInset.None, ScrollBarImageTransparency = 0.2,
+        ElasticBehavior = Enum.ElasticBehavior.Never,
+    }, root)
+    reg(tabBar, function(o) o.ScrollBarImageColor3 = THEME.accent end)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2), PaddingTop = UDim.new(0, 2) }, tabBar)
+    -- mouse wheel over the tab bar scrolls it sideways
+    local overTabs = false
+    tabBar.MouseEnter:Connect(function() overTabs = true end)
+    tabBar.MouseLeave:Connect(function() overTabs = false end)
+    connect(UIS.InputChanged, function(i)
+        if overTabs and i.UserInputType == Enum.UserInputType.MouseWheel then
+            local maxX = math.max(0, tabBar.AbsoluteCanvasSize.X - tabBar.AbsoluteWindowSize.X)
+            tabBar.CanvasPosition = V2(math.clamp(tabBar.CanvasPosition.X - i.Position.Z * 40, 0, maxX), 0)
+        end
+    end)
     mk("UIListLayout", {
         FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4),
         SortOrder = Enum.SortOrder.LayoutOrder,
@@ -396,6 +452,12 @@ function UI.newWindow(opts)
     function window:SetAccent(c) UI.SetAccent(c) end
     function window:SetMode(m) UI.SetMode(m) end
     function window:GetMode() return THEME.mode end
+    function window:SetNeon(on)
+        neonOn = on and true or false
+        runner.Visible = neonOn
+        for _, g in ipairs(glow) do g.Visible = neonOn end
+    end
+    function window:SetNeonSpeed(seconds) neonSpeed = seconds end
     function window:Destroy()
         for _, c in ipairs(window.conns) do pcall(function() c:Disconnect() end) end
         gui:Destroy()
@@ -410,7 +472,7 @@ function UI.newWindow(opts)
         local width = to.Width or math.max(70, textWidth(name) + 30)
 
         local btn = mk("TextButton", {
-            Size = U2(0, width, 1, 0), AutoButtonColor = false, BorderSizePixel = 0,
+            Size = OFF(width, 23), AutoButtonColor = false, BorderSizePixel = 0,
             Font = FONT, TextSize = TS, Text = name, LayoutOrder = #window.tabs + 1,
         }, tabBar)
         local st = mk("UIStroke", {
@@ -440,6 +502,15 @@ function UI.newWindow(opts)
             window.current = tab
             if prev and prev ~= tab then prev.Page.Visible = false; prev.Paint() end
             page.Visible = true
+            -- keep the selected tab fully visible in the tab bar
+            local bx = btn.AbsolutePosition.X - tabBar.AbsolutePosition.X + tabBar.CanvasPosition.X
+            local viewW = tabBar.AbsoluteWindowSize.X
+            local cx = tabBar.CanvasPosition.X
+            if bx < cx then
+                tabBar.CanvasPosition = V2(math.max(0, bx - 4), 0)
+            elseif bx + btn.AbsoluteSize.X > cx + viewW then
+                tabBar.CanvasPosition = V2(bx + btn.AbsoluteSize.X - viewW + 4, 0)
+            end
             paint()
         end
         tab.Select = activate
