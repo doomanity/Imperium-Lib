@@ -1,5 +1,5 @@
 --!nocheck
--- Imperium UI Library v2.2
+-- Imperium UI Library v2.3
 -- UI only: window, tabs, sections and controls. No networking, no logging.
 --
 -- local UI  = loadstring(game:HttpGet("<raw url of this file>"))()
@@ -48,11 +48,14 @@ local THEME = {
     effect      = "Net",    -- background effect, see EFFECT_NAMES
     effectSpeed = 1,        -- background effect speed multiplier
     mouseGlow   = true,     -- soft light that follows the mouse
+    opacity     = 1,        -- 0.2 .. 1, how see-through the whole window is
+    watermark   = true,     -- floating "Imperium | fps | time" label
+    keybindList = true,     -- floating list of bound keys
 }
 
 local THEME_COLORS = { "accent", "bg", "panel", "box", "popup", "stroke", "text", "subtext" }
 local BORDER_NAMES = { "Runner", "Twin", "Pulse", "Static", "Off" }
-local EFFECT_NAMES = { "None", "Net", "Grid", "Embers", "Stars", "Shine" }
+local EFFECT_NAMES = { "None", "Net", "Grid", "Embers", "Stars", "Shine", "Rain", "Snow", "Aurora", "Matrix" }
 
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local PRESET_ORDER = { "Imperium", "Crimson", "Emerald", "Royal", "Amethyst", "Frost", "Mono" }
@@ -86,18 +89,24 @@ local function snapshotAppearance()
     t.neon = THEME.neon and c2t(THEME.neon) or false
     t.mode, t.border, t.speed = THEME.mode, THEME.border, THEME.speed
     t.effect, t.effectSpeed, t.mouseGlow = THEME.effect, THEME.effectSpeed, THEME.mouseGlow
+    t.opacity, t.watermark, t.keybindList = THEME.opacity, THEME.watermark, THEME.keybindList
     return t
 end
 
 -- background transparency per surface, per mode
 local MODES = {
-    glass = { bg = 0.22, panel = 0.45, box = 0.35, popup = 0.04 },
+    glass = { bg = 0.32, panel = 0.5, box = 0.4, popup = 0.04 },
     solid = { bg = 0,    panel = 0,    box = 0,    popup = 0 },
 }
 
+-- final transparency = mode base, then scaled by the opacity slider
+-- (popups stay readable). unknown keys = solid surface scaled by opacity.
 local function alpha(key)
     local m = MODES[THEME.mode] or MODES.glass
-    return m[key] or 0
+    local base = m[key] or 0
+    if key == "popup" then return base end
+    local op = math.clamp(tonumber(THEME.opacity) or 1, 0, 1)
+    return 1 - (1 - base) * op
 end
 
 local function gold()
@@ -239,8 +248,12 @@ local function makeButton(parent, o)
     local st = stroke(b, "stroke", 1)
     b.MouseEnter:Connect(function() st.Color = gold() end)
     b.MouseLeave:Connect(function() st.Color = THEME.stroke end)
-    b.MouseButton1Down:Connect(function() b.BackgroundColor3 = THEME.accent:Lerp(THEME.box, 0.8) end)
-    b.MouseButton1Up:Connect(function() b.BackgroundColor3 = THEME.box end)
+    local function tweenBg(c, t)
+        TweenService:Create(b, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = c }):Play()
+    end
+    b.MouseButton1Down:Connect(function() tweenBg(THEME.accent:Lerp(THEME.box, 0.72), 0.08) end)
+    b.MouseButton1Up:Connect(function() tweenBg(THEME.box, 0.3) end)
+    b.MouseLeave:Connect(function() tweenBg(THEME.box, 0.3) end)
     b.MouseButton1Click:Connect(function() fire(o.Callback) end)
     return b
 end
@@ -420,6 +433,129 @@ EFFECTS.Shine = function(layer)
     }
 end
 
+-- diagonal rain streaks
+EFFECTS.Rain = function(layer)
+    local drops = {}
+    local function reset(d, anywhere)
+        d.x = math.random() * (WIN_W + 80)
+        d.y = anywhere and math.random() * WIN_H or -20
+        d.v = 300 + math.random() * 160
+        d.f.Size = OFF(1, 10 + math.random(0, 8))
+    end
+    for i = 1, 40 do
+        local d = { f = mk("Frame", { AnchorPoint = V2(0.5, 0.5), Rotation = 12, BorderSizePixel = 0, BackgroundTransparency = 0.55 }, layer) }
+        reset(d, true)
+        drops[i] = d
+    end
+    return {
+        tint = function(c) for _, d in ipairs(drops) do d.f.BackgroundColor3 = c end end,
+        update = function(dt)
+            for _, d in ipairs(drops) do
+                d.y = d.y + d.v * dt
+                d.x = d.x - d.v * dt * 0.21
+                if d.y > WIN_H + 20 then reset(d) end
+                d.f.Position = OFF(d.x, d.y)
+            end
+        end,
+    }
+end
+
+-- slow falling snow
+EFFECTS.Snow = function(layer)
+    local fl = {}
+    local function reset(p, anywhere)
+        p.x = math.random() * WIN_W
+        p.y = anywhere and math.random() * WIN_H or -6
+        p.vy, p.ph, p.sw = 15 + math.random() * 25, math.random() * 6.28, 5 + math.random() * 12
+    end
+    for i = 1, 40 do
+        local p = { f = dot(layer, math.random(2, 4), 0.2 + math.random() * 0.4) }
+        reset(p, true)
+        fl[i] = p
+    end
+    local acc = 0
+    return {
+        tint = function(c) for _, p in ipairs(fl) do p.f.BackgroundColor3 = c:Lerp(Color3.new(1, 1, 1), 0.6) end end,
+        update = function(dt)
+            acc = acc + dt
+            for _, p in ipairs(fl) do
+                p.y = p.y + p.vy * dt
+                if p.y > WIN_H + 6 then reset(p) end
+                p.f.Position = OFF(p.x + math.sin(acc + p.ph) * p.sw, p.y)
+            end
+        end,
+    }
+end
+
+-- soft drifting colour bands
+EFFECTS.Aurora = function(layer)
+    local NK = NumberSequenceKeypoint.new
+    local bands = {}
+    for i = 1, 3 do
+        local f = mk("Frame", {
+            Size = OFF(WIN_W * 1.6, 110), AnchorPoint = V2(0.5, 0.5), BorderSizePixel = 0,
+            Rotation = -8 + i * 5, BackgroundColor3 = Color3.new(1, 1, 1),
+        }, layer)
+        local g = mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NK(0, 1), NK(0.5, 0.8), NK(1, 1) }) }, f)
+        bands[i] = { f = f, g = g, ph = i * 2.1, y = WIN_H * (0.2 + 0.25 * i), rot = -8 + i * 5 }
+    end
+    local acc = 0
+    return {
+        tint = function(c)
+            local h, sat, val = c:ToHSV()
+            sat, val = math.max(sat, 0.4), math.max(val, 0.7)
+            for i, b in ipairs(bands) do
+                local c1 = Color3.fromHSV((h + 0.06 * (i - 2)) % 1, sat, val)
+                local c2 = Color3.fromHSV((h + 0.06 * (i - 2) + 0.1) % 1, sat, val)
+                b.g.Color = ColorSequence.new(c1, c2)
+            end
+        end,
+        update = function(dt)
+            acc = acc + dt
+            for _, b in ipairs(bands) do
+                b.f.Position = OFF(WIN_W / 2 + math.sin(acc * 0.3 + b.ph) * 60, b.y + math.sin(acc * 0.5 + b.ph) * 18)
+                b.f.Rotation = b.rot + math.sin(acc * 0.2 + b.ph) * 4
+            end
+        end,
+    }
+end
+
+-- falling columns of characters
+EFFECTS.Matrix = function(layer)
+    local CH = "01ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    local function rc() local i = math.random(1, #CH); return CH:sub(i, i) end
+    local TRAIL, STEP = 8, 14
+    local cols = {}
+    for x = 8, WIN_W, 20 do
+        local c = { x = x, y = math.random() * WIN_H, v = 40 + math.random() * 70, labels = {} }
+        for k = 1, TRAIL do
+            c.labels[k] = mk("TextLabel", {
+                BackgroundTransparency = 1, Size = OFF(14, 14), AnchorPoint = V2(0.5, 0.5),
+                Font = FONT, TextSize = 12, Text = rc(), TextTransparency = 1,
+            }, layer)
+        end
+        cols[#cols + 1] = c
+    end
+    return {
+        tint = function(col)
+            for _, c in ipairs(cols) do
+                for k, l in ipairs(c.labels) do l.TextColor3 = k == 1 and col:Lerp(Color3.new(1, 1, 1), 0.6) or col end
+            end
+        end,
+        update = function(dt)
+            for _, c in ipairs(cols) do
+                c.y = c.y + c.v * dt
+                if c.y - TRAIL * STEP > WIN_H then c.y, c.v = -10, 40 + math.random() * 70 end
+                for k, l in ipairs(c.labels) do
+                    l.Position = OFF(c.x, c.y - (k - 1) * STEP)
+                    l.TextTransparency = 0.3 + 0.7 * ((k - 1) / TRAIL)
+                    if math.random() < 0.02 then l.Text = rc() end
+                end
+            end
+        end,
+    }
+end
+
 ----------------------------------------------------------------------
 -- storage for configs and appearance. uses the executor file functions
 -- when they exist, otherwise keeps data in memory for this session.
@@ -538,6 +674,9 @@ function UI.newWindow(opts)
     if opts.NeonColor then THEME.neon = opts.NeonColor end
     if opts.Effect then THEME.effect = opts.Effect end
     if opts.MouseGlow ~= nil then THEME.mouseGlow = opts.MouseGlow end
+    if opts.Watermark ~= nil then THEME.watermark = opts.Watermark end
+    if opts.KeybindList ~= nil then THEME.keybindList = opts.KeybindList end
+    if tonumber(opts.Opacity) then THEME.opacity = math.clamp(opts.Opacity, 0.2, 1) end
     local window = { tabs = {}, current = nil, conns = {}, _listening = 0 }
 
     local function connect(sig, fn)
@@ -741,8 +880,27 @@ function UI.newWindow(opts)
     end
     local title = text(header, opts.Title or "Imperium", 19)
     title.Position = OFF(56, 6)
-    title.Size = U2(1, -66, 0, 26)
+    title.Size = U2(1, -240, 0, 26)
     weight(title, Enum.FontWeight.Medium)
+
+    -- search box (filters controls in the open tab)
+    local searchBox = mk("TextBox", {
+        Position = U2(1, -168, 0, 9), Size = OFF(156, 20), BorderSizePixel = 0, Font = FONT, TextSize = 12,
+        Text = "", PlaceholderText = "Search...", ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left,
+    }, header)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 22), PaddingRight = UDim.new(0, 6) }, searchBox)
+    surface(searchBox, "box")
+    reg(searchBox, function(x) x.TextColor3 = THEME.text; x.PlaceholderColor3 = THEME.subtext end)
+    local searchStroke = stroke(searchBox, "stroke", 1)
+    searchBox.Focused:Connect(function() searchStroke.Color = THEME.accent end)
+    searchBox.FocusLost:Connect(function() searchStroke.Color = THEME.stroke end)
+    local mag = mk("Frame", { Size = OFF(12, 12), Position = OFF(-16, 4), BackgroundTransparency = 1 }, searchBox)
+    local ring = mk("Frame", { Size = OFF(8, 8), BackgroundTransparency = 1 }, mag)
+    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, ring)
+    local ringStroke = mk("UIStroke", { Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, ring)
+    reg(ringStroke, function(o) o.Color = THEME.subtext end)
+    local handle = mk("Frame", { Size = OFF(5, 2), Position = OFF(9.5, 9.5), AnchorPoint = V2(0.5, 0.5), Rotation = 45, BorderSizePixel = 0 }, mag)
+    reg(handle, function(o) o.BackgroundColor3 = THEME.subtext end)
 
     local headLine = mk("Frame", { Position = OFF(11, 37), Size = U2(1, -22, 0, 1), BorderSizePixel = 0 }, root)
     reg(headLine, function(o) o.BackgroundColor3 = gold() end)
@@ -788,7 +946,7 @@ function UI.newWindow(opts)
     end
     local function isOpen(frame) return popup ~= nil and popup.frame == frame end
     local function newPopup()
-        local f = mk("Frame", { Visible = false, BorderSizePixel = 0, ZIndex = 20 }, overlay)
+        local f = mk("Frame", { Visible = false, BorderSizePixel = 0, ZIndex = 20, ClipsDescendants = true }, overlay)
         local s = mk("UIScale", { Scale = scale }, f)
         popupScales[#popupScales + 1] = s
         surface(f, "popup")
@@ -928,6 +1086,162 @@ function UI.newWindow(opts)
     end
 
     ------------------------------------------------------------------
+    -- tooltips: pass Tooltip = "text" to any control
+    ------------------------------------------------------------------
+    local tip = mk("Frame", { Visible = false, BorderSizePixel = 0, ZIndex = 40 }, overlay)
+    popupScales[#popupScales + 1] = mk("UIScale", { Scale = scale }, tip)
+    surface(tip, "popup")
+    stroke(tip, "gold", 1)
+    local tipText = text(tip, "", 12)
+    tipText.Position, tipText.TextWrapped, tipText.ZIndex = OFF(8, 5), true, 41
+    local tipToken, mouseScreen = 0, V2(0, 0)
+    local function placeTip()
+        local ov, vp = overlay.AbsolutePosition, overlay.AbsoluteSize
+        local w, h = tip.AbsoluteSize.X, tip.AbsoluteSize.Y
+        local x = math.clamp(mouseScreen.X - ov.X + 14, 4, math.max(4, vp.X - w - 4))
+        local y = mouseScreen.Y - ov.Y + 18
+        if y + h > vp.Y - 4 then y = mouseScreen.Y - ov.Y - h - 8 end
+        tip.Position = OFF(x, y)
+    end
+    connect(UIS.InputChanged, function(i)
+        if isMove(i) then
+            mouseScreen = pos(i)
+            if tip.Visible then placeTip() end
+        end
+    end)
+    local function attachTooltip(obj, str)
+        if type(str) ~= "string" or str == "" then return end
+        obj.MouseEnter:Connect(function()
+            tipToken = tipToken + 1
+            local tk = tipToken
+            task.delay(0.35, function()
+                if tk ~= tipToken or not root.Visible then return end
+                local w = math.min(220, textWidth(str, 12) + 18)
+                local th = TextService:GetTextSize(str, 12, FONT, V2(w - 16, 1000)).Y
+                tip.Size = OFF(w, th + 10)
+                tipText.Size = OFF(w - 16, th)
+                tipText.Text = str
+                tip.Visible = true
+                placeTip()
+            end)
+        end)
+        obj.MouseLeave:Connect(function()
+            tipToken = tipToken + 1
+            tip.Visible = false
+        end)
+    end
+    function window:AttachTooltip(obj, str) attachTooltip(obj, str) end
+
+    ------------------------------------------------------------------
+    -- search filter
+    ------------------------------------------------------------------
+    window.query = ""
+    local function applyFilter(t)
+        if not t or not t.sections then return end
+        local q = window.query
+        for _, sec in ipairs(t.sections) do
+            local secMatch = q ~= "" and sec.name:find(q, 1, true) ~= nil
+            local any = false
+            for _, it in ipairs(sec.items) do
+                local vis = q == "" or secMatch or it.name:find(q, 1, true) ~= nil
+                it.row.Visible = vis
+                any = any or vis
+            end
+            for _, d in ipairs(sec.dividers) do d.Visible = q == "" end
+            sec.frame.Visible = q == "" or any
+        end
+    end
+    searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        window.query = string.lower((searchBox.Text:gsub("^%s+", ""):gsub("%s+$", "")))
+        applyFilter(window.current)
+    end)
+
+    ------------------------------------------------------------------
+    -- floating widgets: watermark + keybind list (stay visible when the menu is hidden)
+    ------------------------------------------------------------------
+    local function floating(position)
+        local f = mk("Frame", { Position = position, Size = OFF(0, 24), AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0, Active = true }, gui)
+        popupScales[#popupScales + 1] = mk("UIScale", { Scale = scale }, f)
+        reg(f, function(x) x.BackgroundColor3 = THEME.popup; x.BackgroundTransparency = 0.08 end)
+        stroke(f, "gold", 1)
+        local df, dp
+        dragger(f, function(p)
+            if not df then return end
+            local d = p - df
+            f.Position = U2(dp.X.Scale, dp.X.Offset + d.X, dp.Y.Scale, dp.Y.Offset + d.Y)
+        end, function(p) df, dp = p, f.Position end, function() df = nil end)
+        return f
+    end
+    local function plain(parent, str, size, color)
+        return mk("TextLabel", {
+            BackgroundTransparency = 1, Font = FONT, TextSize = size, Text = str, TextColor3 = color,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        }, parent)
+    end
+
+    -- watermark
+    local wm = floating(OFF(16, 16))
+    mk("UIPadding", { PaddingRight = UDim.new(0, 10) }, wm)
+    local wmBar = mk("Frame", { Size = U2(0, 2, 1, -8), Position = OFF(4, 4), BorderSizePixel = 0 }, wm)
+    reg(wmBar, function(x) x.BackgroundColor3 = THEME.accent end)
+    local wmText = text(wm, "", 12)
+    wmText.Position, wmText.Size, wmText.AutomaticSize = OFF(12, 0), U2(0, 0, 1, 0), Enum.AutomaticSize.X
+    reg(wm, function(x) x.Visible = THEME.watermark and true or false end)
+    local frames, fpsT, fps, wmT = 0, 0, 60, 1
+    connect(RunService.RenderStepped, function(dt)
+        frames, fpsT, wmT = frames + 1, fpsT + dt, wmT + dt
+        if fpsT >= 0.5 then fps, frames, fpsT = math.floor(frames / fpsT + 0.5), 0, 0 end
+        if wmT >= 0.5 and THEME.watermark then
+            wmT = 0
+            wmText.Text = string.format("%s  |  %d fps  |  %s", title.Text, fps, os.date("%H:%M"))
+        end
+    end)
+
+    -- keybind list
+    local kbl = floating(OFF(16, 48))
+    kbl.Size, kbl.AutomaticSize = OFF(180, 0), Enum.AutomaticSize.Y
+    mk("UIPadding", {
+        PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 6),
+    }, kbl)
+    mk("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, kbl)
+    local kbTitle = text(kbl, "Keybinds", 12, "accent")
+    kbTitle.Size, kbTitle.LayoutOrder = U2(1, 0, 0, 16), 0
+    weight(kbTitle, Enum.FontWeight.Medium)
+    local kbLine = mk("Frame", { Size = U2(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = 1 }, kbl)
+    reg(kbLine, function(x) x.BackgroundColor3 = gold() end)
+    local kbEntries, kbRows = {}, {}
+    local function refreshKeybinds()
+        for _, r in ipairs(kbRows) do r:Destroy() end
+        kbRows = {}
+        local n = 0
+        for _, e in ipairs(kbEntries) do
+            local k = e.key()
+            if k then
+                n = n + 1
+                local r = mk("Frame", { Size = U2(1, 0, 0, 15), BackgroundTransparency = 1, LayoutOrder = 1 + n }, kbl)
+                local on = e.state()
+                local a = plain(r, e.name, 12, on and THEME.accent or THEME.text)
+                a.Size = U2(1, -56, 1, 0)
+                local b = plain(r, "[" .. k.Name .. "]", 12, on and THEME.accent or THEME.subtext)
+                b.Size, b.Position, b.TextXAlignment = OFF(56, 15), U2(1, -56, 0, 0), Enum.TextXAlignment.Right
+                kbRows[#kbRows + 1] = r
+            end
+        end
+        if n == 0 then
+            local r = plain(kbl, "none", 12, THEME.subtext)
+            r.Size, r.LayoutOrder = U2(1, 0, 0, 15), 2
+            kbRows[1] = r
+        end
+    end
+    reg(kbl, function(x)
+        x.Visible = THEME.keybindList and true or false
+        refreshKeybinds()
+    end)
+
+    function window:SetWatermark(on) THEME.watermark = on and true or false; ApplyTheme() end
+    function window:SetKeybindList(on) THEME.keybindList = on and true or false; ApplyTheme() end
+
+    ------------------------------------------------------------------
     -- flags: every control with Save ~= false gets a flag so configs can store it
     ------------------------------------------------------------------
     window.Flags = {}
@@ -1016,6 +1330,9 @@ function UI.newWindow(opts)
         if tonumber(t.speed) then THEME.speed = tonumber(t.speed) end
         if tonumber(t.effectSpeed) then THEME.effectSpeed = tonumber(t.effectSpeed) end
         if t.mouseGlow ~= nil then THEME.mouseGlow = t.mouseGlow and true or false end
+        if tonumber(t.opacity) then THEME.opacity = math.clamp(tonumber(t.opacity), 0.2, 1) end
+        if t.watermark ~= nil then THEME.watermark = t.watermark and true or false end
+        if t.keybindList ~= nil then THEME.keybindList = t.keybindList and true or false end
         ApplyTheme()
         syncAppearance()
         return true
@@ -1063,14 +1380,14 @@ function UI.newWindow(opts)
         }, btn)
 
         local page = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, pages)
-        local tab = { Name = name, Button = btn, Page = page }
+        local tab = { Name = name, Button = btn, Page = page, sections = {} }
 
         local hover = false
         local function paint()
             local active = window.current == tab
             btn.TextColor3 = THEME.text
             btn.BackgroundColor3 = active and THEME.accent:Lerp(Color3.new(0, 0, 0), 0.78) or THEME.box
-            btn.BackgroundTransparency = active and 0.05 or alpha("box")
+            btn.BackgroundTransparency = active and alpha("tab") or alpha("box")
             st.Color = active and THEME.accent or (hover and gold() or THEME.stroke)
             st.Thickness = active and 2 or 1
         end
@@ -1083,8 +1400,16 @@ function UI.newWindow(opts)
             window:ClosePopup()
             local prev = window.current
             window.current = tab
-            if prev and prev ~= tab then prev.Page.Visible = false; prev.Paint() end
+            if prev and prev ~= tab then
+                prev.Page.Visible = false
+                prev.Paint()
+                -- slide the new page in from the side of the tab you came from
+                local dir = (table.find(window.tabs, tab) or 0) > (table.find(window.tabs, prev) or 0) and 1 or -1
+                page.Position = OFF(12 * dir, 0)
+                TweenService:Create(page, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = OFF(0, 0) }):Play()
+            end
             page.Visible = true
+            applyFilter(tab)
             -- keep the selected tab fully visible in the tab bar
             local bx = btn.AbsolutePosition.X - tabBar.AbsolutePosition.X + tabBar.CanvasPosition.X
             local viewW = tabBar.AbsoluteWindowSize.X
@@ -1157,19 +1482,25 @@ function UI.newWindow(opts)
             mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
 
             local section = { Frame = sec }
+            local secObj = { frame = sec, name = string.lower(sname), items = {}, dividers = {} }
+            tab.sections[#tab.sections + 1] = secObj
             local n = 0
             local lastDivider = true -- no divider above the first control
 
             local function nextOrder() n = n + 1; return n end
-            local function row(h)
+            local function row(h, name, o)
                 lastDivider = false
-                return mk("Frame", { Size = U2(1, 0, 0, h), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, body)
+                local r = mk("Frame", { Size = U2(1, 0, 0, h), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, body)
+                secObj.items[#secObj.items + 1] = { row = r, name = string.lower(tostring(name or "")) }
+                if o and o.Tooltip then attachTooltip(r, o.Tooltip) end
+                return r
             end
             local function addDivider()
                 if lastDivider then return end
                 local d = mk("Frame", { Size = U2(1, 0, 0, 9), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, body)
                 local line = mk("Frame", { Size = U2(1, 0, 0, 1), Position = OFF(0, 4), BorderSizePixel = 0 }, d)
                 reg(line, function(o) o.BackgroundColor3 = THEME.stroke end)
+                secObj.dividers[#secObj.dividers + 1] = d
                 lastDivider = true
             end
             local function maybeDivider(o)
@@ -1188,7 +1519,7 @@ function UI.newWindow(opts)
             ------------------------------------------------------------
             function section:AddToggle(o)
                 o = o or {}
-                local r = row(16)
+                local r = row(16, o.Name, o)
                 local box = mk("Frame", { Size = OFF(16, 16), BorderSizePixel = 0 }, r)
                 local bst = stroke(box, "stroke", 1)
                 local check = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, box)
@@ -1200,20 +1531,38 @@ function UI.newWindow(opts)
                 local click = mk("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "" }, r)
 
                 local state = o.Default and true or false
-                local function paint()
-                    check.Visible = state
-                    box.BackgroundColor3 = state and THEME.accent:Lerp(Color3.new(0, 0, 0), 0.7) or THEME.box
-                    box.BackgroundTransparency = state and 0 or alpha("box")
+                local checkScale = mk("UIScale", { Scale = state and 1 or 0 }, check)
+                local animTok = 0
+                local function paint(animate)
+                    local col = state and THEME.accent:Lerp(Color3.new(0, 0, 0), 0.7) or THEME.box
+                    local tr = state and alpha("check") or alpha("box")
+                    if not animate then
+                        box.BackgroundColor3, box.BackgroundTransparency = col, tr
+                        check.Visible, checkScale.Scale = state, state and 1 or 0
+                        return
+                    end
+                    TweenService:Create(box, TweenInfo.new(0.15), { BackgroundColor3 = col, BackgroundTransparency = tr }):Play()
+                    animTok = animTok + 1
+                    local tk = animTok
+                    if state then
+                        check.Visible, checkScale.Scale = true, 0.3
+                        TweenService:Create(checkScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+                    else
+                        local tw = TweenService:Create(checkScale, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0 })
+                        tw.Completed:Connect(function() if tk == animTok then check.Visible = false end end)
+                        tw:Play()
+                    end
                 end
-                reg(box, function() paint() end)
+                reg(box, function() paint(false) end)
                 click.MouseEnter:Connect(function() bst.Color = gold() end)
                 click.MouseLeave:Connect(function() bst.Color = THEME.stroke end)
 
                 local api = {}
                 function api:Get() return state end
                 function api:Set(v, silent)
+                    local changed = state ~= (v and true or false)
                     state = v and true or false
-                    paint()
+                    paint(changed)
                     if not silent then fire(o.Callback, state) end
                 end
                 click.MouseButton1Click:Connect(function() api:Set(not state) end)
@@ -1229,7 +1578,7 @@ function UI.newWindow(opts)
             function section:AddKeybind(o)
                 o = o or {}
                 maybeDivider(o)
-                local r = row(38)
+                local r = row(38, o.Name, o)
                 label(r, o.Name or "Keybind")
                 local box = mk("TextButton", {
                     Position = OFF(0, 18), Size = U2(1, 0, 0, 20), AutoButtonColor = false, BorderSizePixel = 0,
@@ -1242,6 +1591,13 @@ function UI.newWindow(opts)
 
                 local key = o.Default
                 local listening = false
+                local mode = o.Mode or "Press" -- Press, Toggle, Hold
+                local active = false
+                kbEntries[#kbEntries + 1] = {
+                    name = o.Name or "Keybind",
+                    key = function() return key end,
+                    state = function() return mode ~= "Press" and active end,
+                }
                 local function setListening(on)
                     if on == listening then return end
                     listening = on
@@ -1266,6 +1622,7 @@ function UI.newWindow(opts)
                             end
                             setListening(false)
                             paint()
+                            refreshKeybinds()
                             fire(o.Callback, key)
                         elseif isPress(i) and not inside(box, pos(i)) then
                             setListening(false)
@@ -1274,7 +1631,24 @@ function UI.newWindow(opts)
                         return
                     end
                     if not gp and key and i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode == key then
-                        fire(o.Pressed, key)
+                        if mode == "Toggle" then
+                            active = not active
+                            refreshKeybinds()
+                            fire(o.Pressed, key, active)
+                        elseif mode == "Hold" then
+                            active = true
+                            refreshKeybinds()
+                            fire(o.Pressed, key, true)
+                        else
+                            fire(o.Pressed, key)
+                        end
+                    end
+                end)
+                connect(UIS.InputEnded, function(i)
+                    if mode == "Hold" and active and key and i.KeyCode == key then
+                        active = false
+                        refreshKeybinds()
+                        fire(o.Released or o.Pressed, key, false)
                     end
                 end)
                 local api = {}
@@ -1282,8 +1656,10 @@ function UI.newWindow(opts)
                 function api:Set(k, silent)
                     key = k
                     paint()
+                    refreshKeybinds()
                     if not silent then fire(o.Callback, key) end
                 end
+                function api:GetState() return active end
                 register(o, tab.Name .. "/" .. sname .. "/" .. (o.Name or "Keybind"), api,
                     function() return key and key.Name or false end,
                     function(v)
@@ -1305,7 +1681,7 @@ function UI.newWindow(opts)
                 local decimals = o.Decimals or ((step % 1 ~= 0) and 2 or 0)
                 local value = math.clamp(o.Default or min, min, max)
 
-                local r = row(32)
+                local r = row(32, o.Name, o)
                 label(r, o.Name or "Slider")
                 local track = mk("Frame", { Position = OFF(0, 20), Size = U2(1, -32, 0, 12), BorderSizePixel = 0 }, r)
                 surface(track, "box")
@@ -1332,7 +1708,7 @@ function UI.newWindow(opts)
                 end
                 local function paint()
                     local t = (value - min) / math.max(max - min, 1e-9)
-                    fill.Size = U2(t, 0, 1, 0)
+                    TweenService:Create(fill, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = U2(t, 0, 1, 0) }):Play()
                     valLbl.Text = string.format("%." .. decimals .. "f", value) .. (o.Suffix or "")
                 end
                 paint()
@@ -1371,7 +1747,7 @@ function UI.newWindow(opts)
                 o = o or {}
                 maybeDivider(o)
                 local hasLabel = o.Name ~= nil
-                local r = row(hasLabel and 38 or 20)
+                local r = row(hasLabel and 38 or 20, o.Name or o.Placeholder, o)
                 if hasLabel then label(r, o.Name) end
                 local box = mk("TextButton", {
                     Position = OFF(0, hasLabel and 18 or 0), Size = U2(1, 0, 0, 20),
@@ -1449,7 +1825,7 @@ function UI.newWindow(opts)
                 setCurrent(current, true)
 
                 local function onClose()
-                    chev.Rotation = 0
+                    TweenService:Create(chev, TweenInfo.new(0.15), { Rotation = 0 }):Play()
                     bst.Color = THEME.stroke
                 end
                 box.MouseButton1Click:Connect(function()
@@ -1459,7 +1835,9 @@ function UI.newWindow(opts)
                         local w = box.AbsoluteSize.X / scale
                         local h = math.max(1, math.min(#values, 6)) * ITEM + 4
                         openPopup(menu, box, w, h, false, onClose)
-                        chev.Rotation = 180
+                        menu.Size = OFF(w, 0)
+                        TweenService:Create(menu, TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = OFF(w, h) }):Play()
+                        TweenService:Create(chev, TweenInfo.new(0.15), { Rotation = 180 }):Play()
                         bst.Color = THEME.accent
                     end
                 end)
@@ -1491,7 +1869,7 @@ function UI.newWindow(opts)
             function section:AddTextbox(o)
                 o = o or {}
                 local hasLabel = o.Name ~= nil and o.Placeholder ~= nil
-                local r = row(hasLabel and 38 or 20)
+                local r = row(hasLabel and 38 or 20, o.Name or o.Placeholder, o)
                 if hasLabel then label(r, o.Name) end
                 local box = mk("TextBox", {
                     Position = OFF(0, hasLabel and 18 or 0), Size = U2(1, 0, 0, 20), BorderSizePixel = 0,
@@ -1525,7 +1903,7 @@ function UI.newWindow(opts)
             ------------------------------------------------------------
             function section:AddButton(o)
                 o = o or {}
-                local r = row(21)
+                local r = row(21, o.Name, o)
                 local b = makeButton(r, o)
                 b.Size = UDim2.fromScale(1, 1)
                 return b
@@ -1533,7 +1911,9 @@ function UI.newWindow(opts)
 
             -- AddButtonRow({ {Name="Load", Callback=f}, {Name="Save", Callback=f} })
             function section:AddButtonRow(list)
-                local r = row(21)
+                local names = {}
+                for _, o in ipairs(list) do names[#names + 1] = o.Name or "" end
+                local r = row(21, table.concat(names, " "))
                 mk("UIListLayout", {
                     FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
                     SortOrder = Enum.SortOrder.LayoutOrder,
@@ -1544,6 +1924,7 @@ function UI.newWindow(opts)
                     local b = makeButton(r, o)
                     b.LayoutOrder = i
                     b.Size = U2(1 / count, -(6 * (count - 1)) / count, 1, 0)
+                    attachTooltip(b, o.Tooltip)
                     out[i] = b
                 end
                 return out
@@ -1560,8 +1941,10 @@ function UI.newWindow(opts)
                 l.AutomaticSize = Enum.AutomaticSize.Y
                 l.TextWrapped = true
                 l.LayoutOrder = nextOrder()
+                local item = { row = l, name = string.lower(o.Text or "") }
+                secObj.items[#secObj.items + 1] = item
                 local api = {}
-                function api:Set(t) l.Text = t end
+                function api:Set(t) l.Text = t; item.name = string.lower(t) end
                 return api
             end
 
@@ -1570,7 +1953,7 @@ function UI.newWindow(opts)
             ------------------------------------------------------------
             function section:AddColorPicker(o)
                 o = o or {}
-                local r = row(18)
+                local r = row(18, o.Name, o)
                 local lbl = text(r, o.Name or "Color", TS)
                 lbl.Size = U2(1, -40, 1, 0)
                 local sw = mk("TextButton", {
@@ -1688,6 +2071,8 @@ function UI.newWindow(opts)
                         window:ClosePopup()
                     else
                         openPopup(pop, sw, W, H, true)
+                        pop.Size = OFF(W, 0)
+                        TweenService:Create(pop, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = OFF(W, H) }):Play()
                     end
                 end)
 
@@ -1786,6 +2171,12 @@ function UI.newWindow(opts)
         local style = themeSec:AddDropdown({
             Name = "Style", Values = { "glass", "solid" }, Default = THEME.mode, Save = false,
             Callback = function(m) UI.SetMode(m) end,
+            Tooltip = "Glass lets the game show through, solid does not",
+        })
+        local opacity = themeSec:AddSlider({
+            Name = "Opacity", Min = 20, Max = 100, Default = math.floor((THEME.opacity or 1) * 100 + 0.5), Suffix = "%",
+            Divider = false, Save = false, Tooltip = "How see-through the whole window is",
+            Callback = function(v) THEME.opacity = v / 100; ApplyTheme() end,
         })
         themeSec:AddDivider()
         local pickers = {}
@@ -1836,7 +2227,18 @@ function UI.newWindow(opts)
         })
         local mglow = fxSec:AddToggle({
             Name = "Mouse glow", Default = THEME.mouseGlow, Save = false,
+            Tooltip = "The spot under your mouse lights up",
             Callback = function(on) THEME.mouseGlow = on end,
+        })
+        local wmToggle = fxSec:AddToggle({
+            Name = "Watermark", Default = THEME.watermark, Save = false,
+            Tooltip = "Floating title, fps and time label",
+            Callback = function(on) window:SetWatermark(on) end,
+        })
+        local kbToggle = fxSec:AddToggle({
+            Name = "Keybind list", Default = THEME.keybindList, Save = false,
+            Tooltip = "Floating list of your bound keys",
+            Callback = function(on) window:SetKeybindList(on) end,
         })
         fxSec:AddDivider()
         fxSec:AddButtonRow({
@@ -1860,6 +2262,9 @@ function UI.newWindow(opts)
             effect:Set(THEME.effect, true)
             effSpeed:Set(THEME.effectSpeed, true)
             mglow:Set(THEME.mouseGlow, true)
+            wmToggle:Set(THEME.watermark, true)
+            kbToggle:Set(THEME.keybindList, true)
+            opacity:Set(math.floor((THEME.opacity or 1) * 100 + 0.5), true)
         end
         return themeSec, fxSec
     end

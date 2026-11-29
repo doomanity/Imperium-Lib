@@ -6,7 +6,9 @@ local win = UI.newWindow({
     Folder = "Imperium",               -- where configs and appearance are saved
     Mode = "glass",                    -- "glass" or "solid"
     -- BorderEffect = "Runner",        -- Runner, Twin, Pulse, Static, Off
-    -- Effect = "Net",                 -- None, Net, Grid, Embers, Stars, Shine
+    -- Effect = "Net",                 -- None, Net, Grid, Embers, Stars, Shine, Rain, Snow, Aurora, Matrix
+    -- Opacity = 1,                    -- 0.2 .. 1
+    -- Watermark = true, KeybindList = true,
     -- Logo = "rbxassetid://0",        -- optional, replaces the drawn emblem
     -- ToggleKey = Enum.KeyCode.Insert, -- default RightShift, false disables it
 })
@@ -19,10 +21,11 @@ local appearance = win:AddTab({ Name = "Appearance", Width = 133 })
 
 -- Main > left column. Every control here is saved in configs automatically.
 local general = main:AddSection({ Name = "General", Side = "Left" })
-general:AddToggle({ Name = "Placeholder", Callback = function(on) print("toggle 1", on) end })
+general:AddToggle({ Name = "Placeholder", Tooltip = "Hover any control with a Tooltip to see this", Callback = function(on) print("toggle 1", on) end })
 general:AddToggle({ Name = "Placeholder", Default = true })
 general:AddToggle({ Name = "Placeholder" })
-general:AddKeybind({ Name = "Keybind", Pressed = function(key) print("pressed", key) end })
+-- Mode: "Press" (default), "Toggle" (flips on/off) or "Hold". Bound keys show in the keybind list.
+general:AddKeybind({ Name = "Keybind", Mode = "Toggle", Pressed = function(key, on) print("pressed", key, on) end })
 general:AddSlider({ Name = "Value", Min = 0, Max = 100, Default = 50 })
 general:AddDropdown({ Name = "Mode", Values = { "Default", "Option 2", "Option 3" }, Default = "Default" })
 
