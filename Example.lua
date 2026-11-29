@@ -1,49 +1,38 @@
--- Example: the layout from the Imperium mockup, built with ImperiumUI.
+-- Example: the Imperium mockup layout, plus the built-in Config and Appearance pages.
 local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/doomanity/Imperium-Lib/refs/heads/main/ImperiumUI.lua"))()
 
 local win = UI.newWindow({
     Title = "Imperium",
+    Folder = "Imperium",               -- where configs and appearance are saved
     Mode = "glass",                    -- "glass" or "solid"
-    Neon = true,                       -- glow + light running around the border
-    NeonSpeed = 4,                     -- seconds per lap
+    -- BorderEffect = "Runner",        -- Runner, Twin, Pulse, Static, Off
+    -- Effect = "Net",                 -- None, Net, Grid, Embers, Stars, Shine
     -- Logo = "rbxassetid://0",        -- optional, replaces the drawn emblem
     -- ToggleKey = Enum.KeyCode.Insert, -- default RightShift, false disables it
 })
 
--- widths match the mockup tab sizes
 local main = win:AddTab({ Name = "Main", Width = 69 })
 win:AddTab({ Name = "Visual", Width = 77 })
 win:AddTab({ Name = "Helper", Width = 77 })
 win:AddTab({ Name = "Misc", Width = 77 })
 local appearance = win:AddTab({ Name = "Appearance", Width = 133 })
 
--- Main > left column
+-- Main > left column. Every control here is saved in configs automatically.
 local general = main:AddSection({ Name = "General", Side = "Left" })
-general:AddToggle({ Name = "Placeholder" })
+general:AddToggle({ Name = "Placeholder", Callback = function(on) print("toggle 1", on) end })
 general:AddToggle({ Name = "Placeholder", Default = true })
 general:AddToggle({ Name = "Placeholder" })
 general:AddKeybind({ Name = "Keybind", Pressed = function(key) print("pressed", key) end })
-general:AddSlider({ Name = "Value", Min = 0, Max = 100, Default = 50, Callback = function(v) print("value", v) end })
+general:AddSlider({ Name = "Value", Min = 0, Max = 100, Default = 50 })
 general:AddDropdown({ Name = "Mode", Values = { "Default", "Option 2", "Option 3" }, Default = "Default" })
 
--- Main > right column
-local config = main:AddSection({ Name = "Config", Side = "Right" })
-config:AddTextbox({ Placeholder = "Config Name" })
-config:AddDropdown({ Values = { "Default" }, Default = "Default", Divider = false })
-config:AddButtonRow({ { Name = "Load" }, { Name = "Save" } })
-config:AddButtonRow({ { Name = "Create" }, { Name = "Delete" } })
-config:AddDivider()
+-- Main > right column: working config manager (name box, list, Load/Save/Create/Delete)
+win:AddConfigSection(main, "Right")
 
--- Appearance: glass / solid switch and an RGB colour picker for the accent
-local theme = appearance:AddSection({ Name = "Theme", Side = "Left" })
-theme:AddDropdown({
-    Name = "Style", Values = { "glass", "solid" }, Default = win:GetMode(),
-    Callback = function(m) win:SetMode(m) end,
-})
-theme:AddToggle({ Name = "Neon border", Default = true, Callback = function(on) win:SetNeon(on) end })
-theme:AddSlider({ Name = "Neon speed", Min = 1, Max = 10, Default = 4, Suffix = "s", Callback = function(v) win:SetNeonSpeed(v) end })
-theme:AddColorPicker({
-    Name = "Accent",
-    Default = UI.Theme.accent,
-    Callback = function(color) win:SetAccent(color) end,
-})
+-- Appearance tab: presets, colours, glass/solid, border animation, background effects
+win:AddAppearanceSection(appearance)
+
+-- load the config marked as autoload, after everything above exists
+win:LoadAutoloadConfig()
+
+win:Notify({ Title = "Imperium", Text = "Loaded. RightShift hides the menu." })
