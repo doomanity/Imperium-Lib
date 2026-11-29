@@ -810,8 +810,10 @@ function UI.SetMode(m)
     if MODES[m] then THEME.mode = m; ApplyTheme() end
 end
 
+local activeLoaders = 0
 function UI.Loader(o)
     o = o or {}
+    activeLoaders = activeLoaders + 1
     local g = makeGui("ImperiumLoader", 300)
     local dim = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK, BackgroundTransparency = 1, BorderSizePixel = 0 }, g)
     local card = mk("Frame", {
@@ -877,26 +879,68 @@ function UI.Loader(o)
     end
     function loader:Await(check, timeout, textValue)
         if textValue then status.Text = textValue end
+        timeout = tonumber(timeout) or 30
         local start = os.clock()
         while not done do
             local ok, r = pcall(check)
             if ok and r then return true end
-            if timeout and os.clock() - start > timeout then return false end
+            if os.clock() - start > timeout then
+                status.Text = "Timed out, continuing"
+                return false
+            end
             task.wait(0.1)
         end
         return false
     end
     function loader:Done(textValue)
         if done then return end
-        loader:Set(textValue, 1)
-        task.wait(0.25)
         done = true
-        spin:Disconnect()
-        animate(dim, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
-        local tw = animate(cs, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.85 })
-        tw.Completed:Connect(function() g:Destroy() end)
-        tw:Play()
+        activeLoaders = math.max(0, activeLoaders - 1)
+        pcall(function() spin:Disconnect() end)
+        pcall(function()
+            if textValue then status.Text = textValue end
+            fill.Position, fill.Size = U2(0, 0, 0, 0), U2(1, 0, 1, 0)
+            pct.Text = "100%"
+        end)
+        task.delay(0.25, function()
+            pcall(function()
+                animate(dim, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
+                animate(cs, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.85 }):Play()
+            end)
+            task.delay(0.25, function() pcall(function() g:Destroy() end) end)
+        end)
     end
+    function loader:Fail(err)
+        if done then return end
+        local msg = tostring(err)
+        warn("[ImperiumUI] loader: " .. msg)
+        for _, f in ipairs(errorSinks) do pcall(f, msg) end
+        pcall(function()
+            status.TextColor3 = Color3.fromRGB(255, 95, 95)
+            status.TextTruncate = Enum.TextTruncate.AtEnd
+            status.Text = "Error: " .. msg
+        end)
+        task.delay(4, function() loader:Done() end)
+    end
+    function loader:Run(fn)
+        local ok, err = pcall(fn, loader)
+        if ok then loader:Done("Ready") else loader:Fail(err) end
+        return ok, err
+    end
+    function loader:IsDone() return done end
+
+    local skip = mk("TextButton", {
+        AnchorPoint = V2(1, 1), Position = U2(1, -10, 1, -8), Size = OFF(40, 16), BackgroundTransparency = 1,
+        Font = FONT, TextSize = 11, Text = "Skip", Visible = false, TextColor3 = THEME.subtext,
+    }, card)
+    skip.MouseButton1Click:Connect(function() loader:Done("Skipped") end)
+    task.delay(tonumber(o.SkipAfter) or 6, function()
+        if not done then skip.Visible = true end
+    end)
+    task.delay(tonumber(o.Timeout) or 60, function()
+        if not done then loader:Done("Took too long, closing") end
+    end)
+
     return loader
 end
 
@@ -3011,16 +3055,30 @@ function UI.newWindow(opts)
 
     if opts.AutoLoadAppearance ~= false then window:LoadAppearance() end
 
-    if opts.Intro ~= false then
+    local intro = opts.Intro
+    if intro == nil then intro = activeLoaders == 0 end
+    if intro then
         window:_hideNow()
+        local introDone = false
         task.spawn(function()
-            local l = UI.Loader({ Title = title.Text, Text = "Loading interface", Folder = store.root, Logo = opts.Logo })
-            for i = 1, 10 do
-                l:Set(nil, i / 10)
-                task.wait(0.06)
+            pcall(function()
+                local l = UI.Loader({ Title = title.Text, Text = "Loading interface", Folder = store.root, Logo = opts.Logo, Timeout = 5 })
+                for i = 1, 10 do
+                    l:Set(nil, i / 10)
+                    task.wait(0.06)
+                end
+                l:Done("Ready")
+            end)
+            if not introDone then
+                introDone = true
+                if gui.Parent then window:SetOpen(true) end
             end
-            l:Done("Ready")
-            if gui.Parent then window:SetOpen(true) end
+        end)
+        task.delay(3, function()
+            if not introDone then
+                introDone = true
+                if gui.Parent then window:SetOpen(true) end
+            end
         end)
     end
 
