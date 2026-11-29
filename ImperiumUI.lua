@@ -790,6 +790,7 @@ local function b64dec(data)
 end
 
 local UI = {
+    Version = "2.5.1",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -1437,13 +1438,37 @@ function UI.newWindow(opts)
     function window:AttachTooltip(obj, str) attachTooltip(obj, str) end
 
     window.query = ""
-    local function makeCheck(o)
+    window._byName = {}
+    local function resolveDep(dep)
+        if type(dep) == "table" and type(dep.Get) == "function" then return dep end
+        if type(dep) == "string" then
+            local e = window.Flags[dep]
+            if e and e.api then return e.api end
+            return window._byName[dep] or window._byName[string.lower(dep)]
+        end
+        return nil
+    end
+    local function makeCheck(o, label)
         if type(o) ~= "table" then return nil end
         if type(o.VisibleIf) == "function" then return o.VisibleIf end
-        local dep = o.DependsOn
-        if type(dep) ~= "table" or type(dep.Get) ~= "function" then return nil end
+        local raw = o.DependsOn
+        if raw == nil then return nil end
+        if type(raw) ~= "table" and type(raw) ~= "string" then
+            warn("[ImperiumUI] DependsOn on \"" .. tostring(label) .. "\" must be a control or a control name")
+            return nil
+        end
         local want = o.Value
+        if want == nil then want = o.When end
+        local warned = false
         return function()
+            local dep = resolveDep(raw)
+            if not dep then
+                if not warned then
+                    warned = true
+                    warn("[ImperiumUI] DependsOn on \"" .. tostring(label) .. "\" could not find \"" .. tostring(raw) .. "\"")
+                end
+                return true
+            end
             if dep.IsVisible and not dep:IsVisible() then return false end
             local v = dep:Get()
             if want == nil then
@@ -1454,7 +1479,7 @@ function UI.newWindow(opts)
             local vals = type(v) == "table" and v or { v }
             for _, a in ipairs(wants) do
                 for _, b in ipairs(vals) do
-                    if a == b then return true end
+                    if a == b or tostring(a) == tostring(b) then return true end
                 end
             end
             return false
@@ -2020,7 +2045,7 @@ function UI.newWindow(opts)
             mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
 
             local section = { Frame = sec }
-            local secObj = { frame = sec, name = string.lower(sname), items = {}, dividers = {}, check = makeCheck(so), shown = true }
+            local secObj = { frame = sec, name = string.lower(sname), items = {}, dividers = {}, check = makeCheck(so, sname), shown = true }
             tab.sections[#tab.sections + 1] = secObj
             local n = 0
             local lastDivider = true
@@ -2795,9 +2820,13 @@ function UI.newWindow(opts)
                     local api = original(self2, o, ...)
                     if #secObj.items > before then
                         local item = secObj.items[#secObj.items]
-                        item.check = makeCheck(o)
+                        item.check = makeCheck(o, type(o) == "table" and (o.Name or o.Text or o.Title) or method)
                         item.depOk = true
                         if type(api) == "table" then
+                            if type(o) == "table" and type(o.Name) == "string" then
+                                window._byName[o.Name] = api
+                                window._byName[string.lower(o.Name)] = api
+                            end
                             function api:SetVisible(v)
                                 if v == nil then item.forced = nil else item.forced = v and true or false end
                                 refreshSection(secObj, window.query)
@@ -3098,7 +3127,7 @@ function UI.newWindow(opts)
     end })
 
     local about = settingsTab:AddSection({ Name = "About", Side = "Left" })
-    about:AddParagraph({ Title = "Imperium UI v2.5", Text = "Click the emblem to get back to your tabs." })
+    about:AddParagraph({ Title = "Imperium UI v" .. UI.Version, Text = "Click the emblem to get back to your tabs." })
     about:AddParagraph({
         Title = "What's new",
         Text = "Multi-select dropdowns, character viewer, loader screen, confirm dialogs, intro splash, gradient accent, fonts, click sounds and ripple, share codes, performance mode, output window.",
