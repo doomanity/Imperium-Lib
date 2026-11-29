@@ -1,540 +1,929 @@
 --!nocheck
+-- Imperium UI Library v2.0
+-- UI only: window, tabs, sections and controls. No networking, no logging.
+--
+-- local UI  = loadstring(game:HttpGet("<raw url of this file>"))()
+-- local win = UI.newWindow({ Title = "Imperium" })
+-- local tab = win:AddTab({ Name = "Main" })
+-- local sec = tab:AddSection({ Name = "General", Side = "Left" })
+-- sec:AddToggle({ Name = "Thing", Default = true, Callback = function(v) end })
+
 local UIS = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local LP = game:GetService("Players").LocalPlayer
+local TextService = game:GetService("TextService")
+local Players = game:GetService("Players")
+local LP = Players.LocalPlayer
+
+local FONT = Enum.Font.RobotoMono
+local U2 = UDim2.new
 local V2 = Vector2.new
 
+----------------------------------------------------------------------
+-- theme
+----------------------------------------------------------------------
 local THEME = {
-    mode       = "glass",
-    accent     = Color3.fromRGB(119,120,255),
-    bg         = Color3.fromRGB(20,20,26),
-    panel      = Color3.fromRGB(28,28,36),
-    panelAlt   = Color3.fromRGB(36,36,46),
-    stroke     = Color3.fromRGB(50,50,65),
-    text       = Color3.fromRGB(255,255,255),
-    subtext    = Color3.fromRGB(140,140,160),
-    glassAlpha = 0.05,
-    solidAlpha = 0.0,
-    radius     = 12,
+    accent       = Color3.fromRGB(240, 192, 80),
+    bg           = Color3.fromRGB(20, 20, 20),
+    panel        = Color3.fromRGB(12, 12, 12),
+    box          = Color3.fromRGB(26, 26, 26),
+    stroke       = Color3.fromRGB(72, 72, 72),
+    text         = Color3.fromRGB(232, 232, 232),
+    subtext      = Color3.fromRGB(150, 150, 150),
+    transparency = 0.04,
 }
 
-local _uiRegistry = {}
-local function reg(obj, apply)
-    _uiRegistry[#_uiRegistry+1] = {obj=obj, apply=apply}
-    pcall(apply, obj)
+local function lineColor()
+    return THEME.accent:Lerp(Color3.new(0, 0, 0), 0.25)
 end
+
+local registry = {}
+local function reg(obj, fn)
+    registry[#registry + 1] = { obj = obj, fn = fn }
+    pcall(fn, obj)
+end
+
 local function ApplyTheme()
-    for _, e in ipairs(_uiRegistry) do pcall(e.apply, e.obj) end
+    local keep = {}
+    for _, e in ipairs(registry) do
+        local ok, alive = pcall(function() return e.obj:IsDescendantOf(game) end)
+        if (not ok) or alive then
+            keep[#keep + 1] = e
+            pcall(e.fn, e.obj)
+        end
+    end
+    registry = keep
 end
 
-local ICONS = {
-    Home = "rbxassetid://7734031692", Eye = "rbxassetid://7734015853", Box = "rbxassetid://7733977554",
-    Settings = "rbxassetid://7734068321", Monitor = "rbxassetid://7734020940", Play = "rbxassetid://7734041724",
-    Zap = "rbxassetid://7734084232", Layers = "rbxassetid://7734018672", X = "rbxassetid://7734099316",
-    Minus = "rbxassetid://7734051301", Sparkle = "rbxassetid://7734074835", ChevronDown = "rbxassetid://7733941566",
-}
-
-local function CreateIcon(name, size, color, parent)
-    local frame = Instance.new("Frame")
-    frame.BackgroundTransparency = 1
-    frame.Size = UDim2.fromOffset(size, size)
-    frame.Parent = parent
-    local img = Instance.new("ImageLabel")
-    img.BackgroundTransparency = 1
-    img.Size = UDim2.new(1,0,1,0)
-    img.Image = ICONS[name] or ICONS.Sparkle
-    img.ImageColor3 = color
-    img.Parent = frame
-    return frame
+----------------------------------------------------------------------
+-- helpers
+----------------------------------------------------------------------
+local function mk(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props or {}) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
 end
 
-local function mk(class, props)
-    local i = Instance.new(class)
-    for k, v in pairs(props) do i[k] = v end
-    return i
+local function fire(cb, ...)
+    if not cb then return end
+    local ok, err = pcall(cb, ...)
+    if not ok then warn("[ImperiumUI] callback error: " .. tostring(err)) end
 end
 
-local UI = {}
-UI.__index = UI
+local function bg(obj, key)
+    reg(obj, function(o) o.BackgroundColor3 = THEME[key] end)
+end
+
+local function stroke(parent, kind, thickness, transparency)
+    local s = mk("UIStroke", {
+        Thickness = thickness or 1,
+        Transparency = transparency or 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        LineJoinMode = Enum.LineJoinMode.Miter,
+    }, parent)
+    reg(s, function(o)
+        if kind == "accent" then o.Color = THEME.accent
+        elseif kind == "gold" then o.Color = lineColor()
+        else o.Color = THEME.stroke end
+    end)
+    return s
+end
+
+local function text(parent, str, size, kind)
+    local t = mk("TextLabel", {
+        BackgroundTransparency = 1, BorderSizePixel = 0,
+        Font = FONT, TextSize = size or 14, Text = str,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, parent)
+    reg(t, function(o)
+        o.TextColor3 = (kind == "sub" and THEME.subtext) or (kind == "accent" and THEME.accent) or THEME.text
+    end)
+    return t
+end
+
+-- a small rectangle rotated around its own centre (used to draw checkmarks, chevrons, logo)
+local function bar(parent, w, h, cx, cy, rot, kind)
+    local f = mk("Frame", {
+        Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(cx, cy),
+        AnchorPoint = V2(0.5, 0.5), Rotation = rot or 0, BorderSizePixel = 0,
+    }, parent)
+    reg(f, function(o)
+        o.BackgroundColor3 = (kind == "text" and THEME.text) or (kind == "sub" and THEME.subtext) or THEME.accent
+    end)
+    return f
+end
+
+local function chevron(parent)
+    local c = mk("Frame", {
+        Size = UDim2.fromOffset(14, 14), Position = U2(1, -10, 0.5, 0),
+        AnchorPoint = V2(0.5, 0.5), BackgroundTransparency = 1,
+    }, parent)
+    bar(c, 8, 2, 4, 7, 45, "text")
+    bar(c, 8, 2, 10, 7, -45, "text")
+    return c
+end
+
+local function buildEmblem(parent)
+    local e = mk("Frame", {
+        Size = UDim2.fromOffset(44, 30), Position = UDim2.fromOffset(8, 5), BackgroundTransparency = 1,
+    }, parent)
+    bar(e, 2, 26, 22, 15, 0)
+    bar(e, 12, 2, 22, 9, 0)
+    local feathers = { { 18, 32 }, { 15, 18 }, { 11, 5 } }
+    for _, s in ipairs({ -1, 1 }) do
+        for k, f in ipairs(feathers) do
+            local len, a = f[1], math.rad(f[2])
+            local px, py = 22 + s * 2, 11 + (k - 1) * 3
+            bar(e, len, 2, px + s * (len / 2) * math.cos(a), py - (len / 2) * math.sin(a), -s * f[2])
+        end
+    end
+    return e
+end
+
+local function inside(obj, p)
+    local a, s = obj.AbsolutePosition, obj.AbsoluteSize
+    return p.X >= a.X and p.X <= a.X + s.X and p.Y >= a.Y and p.Y <= a.Y + s.Y
+end
+
+local function isPress(i)
+    return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+end
+
+local function isMove(i)
+    return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch
+end
+
+local function makeButton(parent, o)
+    local b = mk("TextButton", {
+        BorderSizePixel = 0, AutoButtonColor = false, Font = FONT, TextSize = 14,
+        Text = o.Name or "Button",
+    }, parent)
+    bg(b, "box")
+    reg(b, function(x) x.TextColor3 = THEME.text end)
+    local st = stroke(b, "stroke", 1)
+    b.MouseEnter:Connect(function() st.Color = lineColor() end)
+    b.MouseLeave:Connect(function() st.Color = THEME.stroke end)
+    b.MouseButton1Click:Connect(function() fire(o.Callback) end)
+    return b
+end
+
+----------------------------------------------------------------------
+-- library
+----------------------------------------------------------------------
+local UI = { Theme = THEME }
+
+function UI.SetTheme(t)
+    for k, v in pairs(t or {}) do THEME[k] = v end
+    ApplyTheme()
+end
+
+function UI.SetAccent(c)
+    THEME.accent = c
+    ApplyTheme()
+end
 
 function UI.newWindow(opts)
     opts = opts or {}
-    local self = setmetatable({}, UI)
-    local w = opts.Size or UDim2.new(0, 900, 0, 600)
-    local gui = mk("ScreenGui", { Name="ImperiumUI", ResetOnSpawn=false, IgnoreGuiInset=true, ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=100 })
+    local self = { tabs = {}, current = nil, conns = {} }
+    local function connect(sig, fn)
+        local c = sig:Connect(fn)
+        self.conns[#self.conns + 1] = c
+        return c
+    end
+
+    local gui = mk("ScreenGui", {
+        Name = "ImperiumUI", ResetOnSpawn = false, IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100,
+    })
     pcall(function() gui.Parent = gethui() end)
     if not gui.Parent then pcall(function() gui.Parent = game:GetService("CoreGui") end) end
     if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
 
-    local root = mk("Frame", { Name="Root", BackgroundColor3=THEME.bg, BorderSizePixel=0, Size=w, Position=UDim2.new(0.5,0,0.5,0), AnchorPoint=Vector2.new(0.5,0.5), ClipsDescendants=true, Visible=true })
-    root.Parent = gui
-    local rc = mk("UICorner", {CornerRadius=UDim.new(0, THEME.radius)}); rc.Parent = root
-    local rs = mk("UIStroke", {Color=THEME.stroke, Thickness=1, Transparency=0.0}); rs.Parent = root
+    ------------------------------------------------------------------
+    -- frame: outer gold border, inner thin gold border
+    ------------------------------------------------------------------
+    local root = mk("Frame", {
+        Name = "Root", Size = opts.Size or UDim2.fromOffset(600, 640),
+        Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = V2(0.5, 0.5), BorderSizePixel = 0,
+    }, gui)
+    reg(root, function(o) o.BackgroundColor3 = THEME.bg; o.BackgroundTransparency = THEME.transparency end)
+    stroke(root, "gold", 1)
 
-    local glass = mk("Frame", { Name="Glass", BackgroundColor3=THEME.bg, BackgroundTransparency=0.05, Size=UDim2.new(1,0,1,0), ZIndex=0 })
-    glass.Parent = root
-    local gc = mk("UICorner", {CornerRadius=UDim.new(0,THEME.radius)}); gc.Parent = glass
-    local bgGrad = mk("UIGradient", {Rotation=90, Color=ColorSequence.new(Color3.fromRGB(20,20,26), Color3.fromRGB(10,10,15))})
-    bgGrad.Parent = glass
+    local inner = mk("Frame", {
+        Position = UDim2.fromOffset(6, 6), Size = U2(1, -12, 1, -12), BackgroundTransparency = 1,
+    }, root)
+    stroke(inner, "gold", 1, 0.45)
 
-    local header = mk("Frame", { Name="Header", BackgroundTransparency=1, Size=UDim2.new(1,0,0,64), ZIndex=3 })
-    header.Parent = root
+    -- popups (dropdown menus, colour picker) live above everything
+    local overlay = mk("Frame", { Name = "Overlay", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 10 }, gui)
 
-    local logoFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(0,32,0,32), Position=UDim2.new(0,24,0.5,0), AnchorPoint=Vector2.new(0,0.5), ZIndex=3 })
-    logoFrame.Parent = header
-    CreateIcon("Sparkle", 32, THEME.text, logoFrame)
+    ------------------------------------------------------------------
+    -- header
+    ------------------------------------------------------------------
+    local header = mk("Frame", { Size = U2(1, 0, 0, 40), BackgroundTransparency = 1, Active = true }, inner)
+    if opts.Logo then
+        local img = mk("ImageLabel", {
+            BackgroundTransparency = 1, Image = opts.Logo, Size = UDim2.fromOffset(44, 30),
+            Position = UDim2.fromOffset(8, 5), ScaleType = Enum.ScaleType.Fit,
+        }, header)
+        reg(img, function(o) o.ImageColor3 = THEME.accent end)
+    else
+        buildEmblem(header)
+    end
+    local title = text(header, opts.Title or "Imperium", 22)
+    title.Position = UDim2.fromOffset(60, 0)
+    title.Size = U2(1, -70, 1, -2)
+    local headLine = mk("Frame", { Position = UDim2.fromOffset(8, 40), Size = U2(1, -16, 0, 1), BorderSizePixel = 0 }, inner)
+    reg(headLine, function(o) o.BackgroundColor3 = lineColor() end)
 
-    local title = mk("TextLabel", { BackgroundTransparency=1, Position=UDim2.new(0,68,0,10), Size=UDim2.new(0,400,0,24), Font=Enum.Font.GothamBold, TextSize=18, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.text, Text="Panel", ZIndex=3 })
-    title.Parent = header
+    local tabBar = mk("Frame", { Position = UDim2.fromOffset(8, 50), Size = U2(1, -16, 0, 26), BackgroundTransparency = 1 }, inner)
+    mk("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, tabBar)
 
-    local subtitle = mk("TextLabel", { BackgroundTransparency=1, Position=UDim2.new(0,68,0,32), Size=UDim2.new(0,400,0,16), Font=Enum.Font.Gotham, TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.subtext, Text="Third Party Tool", ZIndex=3 })
-    subtitle.Parent = header
+    local pages = mk("Frame", { Position = UDim2.fromOffset(8, 86), Size = U2(1, -16, 1, -94), BackgroundTransparency = 1 }, inner)
 
-    local close = mk("TextButton", { BackgroundTransparency=1, Size=UDim2.new(0,32,0,32), Position=UDim2.new(1,-44,0.5,0), AnchorPoint=Vector2.new(0,0.5), Text="", ZIndex=3, AutoButtonColor=false })
-    close.Parent = header
-    CreateIcon("X", 16, THEME.subtext, close)
+    ------------------------------------------------------------------
+    -- popup handling
+    ------------------------------------------------------------------
+    local popup = nil
+    function self:ClosePopup()
+        if popup then
+            local p = popup
+            popup = nil
+            p.frame.Visible = false
+            if p.onClose then p.onClose() end
+        end
+    end
+    local function openPopup(frame, anchor, w, h, alignRight, onClose)
+        self:ClosePopup()
+        local vp = gui.AbsoluteSize
+        local a, s = anchor.AbsolutePosition, anchor.AbsoluteSize
+        local x = alignRight and (a.X + s.X - w) or a.X
+        local y = a.Y + s.Y + 4
+        if y + h > vp.Y then y = a.Y - h - 4 end
+        x = math.clamp(x, 4, math.max(4, vp.X - w - 4))
+        local o = overlay.AbsolutePosition
+        frame.Size = UDim2.fromOffset(w, h)
+        frame.Position = UDim2.fromOffset(x - o.X, y - o.Y)
+        frame.Visible = true
+        popup = { frame = frame, anchor = anchor, onClose = onClose }
+    end
+    connect(UIS.InputBegan, function(i)
+        if popup and isPress(i) then
+            local m = UIS:GetMouseLocation()
+            if not inside(popup.frame, m) and not inside(popup.anchor, m) then self:ClosePopup() end
+        end
+    end)
 
-    local min = mk("TextButton", { BackgroundTransparency=1, Size=UDim2.new(0,32,0,32), Position=UDim2.new(1,-84,0.5,0), AnchorPoint=Vector2.new(0,0.5), Text="", ZIndex=3, AutoButtonColor=false })
-    min.Parent = header
-    CreateIcon("Minus", 16, THEME.subtext, min)
-
-    local headerLine = mk("Frame", {BackgroundColor3=THEME.stroke, BackgroundTransparency=0.5, Size=UDim2.new(1,0,0,1), Position=UDim2.new(0,0,1,0), BorderSizePixel=0, ZIndex=3})
-    headerLine.Parent = header
-
-    local rail = mk("Frame", { Name="Rail", BackgroundTransparency=1, Size=UDim2.new(0, 200, 1, -64), Position=UDim2.new(0, 0, 0, 64), ZIndex=2 })
-    rail.Parent = root
-    local railList = mk("UIListLayout", {Padding=UDim.new(0,4), SortOrder=Enum.SortOrder.LayoutOrder}); railList.Parent = rail
-    local railPad = mk("UIPadding", {PaddingLeft=UDim.new(0,16), PaddingRight=UDim.new(0,16), PaddingTop=UDim.new(0,16)}); railPad.Parent = rail
-
-    local railLine = mk("Frame", {BackgroundColor3=THEME.stroke, BackgroundTransparency=0.5, Size=UDim2.new(0,1,1,0), Position=UDim2.new(0,200,0,0), BorderSizePixel=0, ZIndex=3})
-    railLine.Parent = root
-
-    local content = mk("Frame", { Name="Content", BackgroundTransparency=1, Size=UDim2.new(1,-200,1,-64), Position=UDim2.new(0,200,0,64), ZIndex=2 })
-    content.Parent = root
-    local contentPad = mk("UIPadding", {PaddingLeft=UDim.new(0,32), PaddingRight=UDim.new(0,32), PaddingTop=UDim.new(0,32), PaddingBottom=UDim.new(0,32)}); contentPad.Parent = content
-
+    ------------------------------------------------------------------
+    -- dragging + toggle key
+    ------------------------------------------------------------------
     local dragging, dragStart, startPos = false, nil, nil
-    header.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            dragging = true; dragStart = i.Position; startPos = root.Position
+    connect(header.InputBegan, function(i)
+        if isPress(i) then
+            self:ClosePopup()
+            dragging = true
+            dragStart = UIS:GetMouseLocation()
+            startPos = root.Position
         end
     end)
-    header.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
-    end)
-    UIS.InputChanged:Connect(function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            local d = i.Position - dragStart
-            root.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    connect(UIS.InputChanged, function(i)
+        if dragging and isMove(i) then
+            local d = UIS:GetMouseLocation() - dragStart
+            root.Position = U2(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
     end)
-    close.MouseButton1Click:Connect(function() root.Visible = false end)
-    min.MouseButton1Click:Connect(function() root.Visible = false end)
+    connect(UIS.InputEnded, function(i)
+        if isPress(i) then dragging = false end
+    end)
 
-    self.gui = gui
-    self.root = root
-    self.title = title
-    self.tabs = {}
-    self.current = nil
+    local toggleKey = opts.ToggleKey
+    if toggleKey == nil then toggleKey = Enum.KeyCode.RightShift end
+    if toggleKey then
+        connect(UIS.InputBegan, function(i, gp)
+            if not gp and i.KeyCode == toggleKey then self:Toggle() end
+        end)
+    end
 
-    reg(root, function(o) o.BackgroundColor3 = THEME.bg; rs.Color = THEME.stroke end)
-    reg(glass, function(o) o.BackgroundColor3 = THEME.bg; o.BackgroundTransparency = THEME.mode == "glass" and 0.05 or 1 end)
-    reg(title, function(o) o.TextColor3 = THEME.text end)
-    reg(subtitle, function(o) o.TextColor3 = THEME.subtext end)
-    reg(close, function(o) o.TextColor3 = THEME.subtext end)
-    reg(min, function(o) o.TextColor3 = THEME.subtext end)
-    reg(headerLine, function(o) o.BackgroundColor3 = THEME.stroke end)
-    reg(railLine, function(o) o.BackgroundColor3 = THEME.stroke end)
+    ------------------------------------------------------------------
+    -- window api
+    ------------------------------------------------------------------
+    self.Gui = gui
+    self.Root = root
 
-    function self:Toggle() root.Visible = not root.Visible end
+    function self:Toggle()
+        root.Visible = not root.Visible
+        overlay.Visible = root.Visible
+        if not root.Visible then self:ClosePopup() end
+    end
     function self:IsOpen() return root.Visible end
+    function self:SetTitle(t) title.Text = t end
+    function self:SetAccent(c) UI.SetAccent(c) end
+    function self:SetTransparency(t) THEME.transparency = t; ApplyTheme() end
+    function self:Destroy()
+        for _, c in ipairs(self.conns) do pcall(function() c:Disconnect() end) end
+        gui:Destroy()
+    end
 
-    function self:AddTab(o)
-        o = o or {}
-        local name = o.Name or "Tab"
-        local iconName = o.Icon or "Home"
+    ------------------------------------------------------------------
+    -- tabs
+    ------------------------------------------------------------------
+    function self:AddTab(to)
+        to = to or {}
+        local name = to.Name or "Tab"
 
         local btn = mk("TextButton", {
-            BackgroundColor3 = THEME.bg, BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 44),
-            Font = Enum.Font.Gotham, TextSize = 14, Text = "     " .. name,
-            TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = THEME.subtext,
-            AutoButtonColor = false, LayoutOrder = #self.tabs + 1,
-        })
-        btn.Parent = rail
-        local bc = mk("UICorner", {CornerRadius=UDim.new(0, 8)}); bc.Parent = btn
+            Size = U2(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, AutoButtonColor = false,
+            BorderSizePixel = 0, Font = FONT, TextSize = 14, Text = name, LayoutOrder = #self.tabs + 1,
+        }, tabBar)
+        mk("UIPadding", { PaddingLeft = UDim.new(0, 22), PaddingRight = UDim.new(0, 22) }, btn)
+        local st = mk("UIStroke", {
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter,
+        }, btn)
 
-        local iconFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(0,20,0,20), Position=UDim2.new(0,12,0.5,0), AnchorPoint=Vector2.new(0,0.5) })
-        iconFrame.Parent = btn
-        CreateIcon(iconName, 20, THEME.subtext, iconFrame)
+        local page = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, pages)
+        local tab = { Name = name, Button = btn, Page = page }
 
-        local page = mk("ScrollingFrame", {
-            Name="Page_"..name, BackgroundTransparency=1,
-            Size=UDim2.new(1,0,1,0), Visible=false,
-            ScrollBarThickness=0, CanvasSize=UDim2.new(0,0,0,0),
-            AutomaticCanvasSize=Enum.AutomaticSize.Y, BorderSizePixel=0,
-        })
-        page.Parent = content
-        local pageList = mk("UIListLayout", {Padding=UDim.new(0,24), SortOrder=Enum.SortOrder.LayoutOrder}); pageList.Parent = page
+        local function paint()
+            local active = self.current == tab
+            btn.TextColor3 = THEME.text
+            btn.BackgroundColor3 = active and THEME.accent:Lerp(Color3.new(0, 0, 0), 0.75) or THEME.box
+            st.Color = active and THEME.accent or THEME.stroke
+            st.Thickness = active and 2 or 1
+        end
+        tab.Paint = paint
+        reg(btn, function() paint() end)
 
-        local tab = { name=name, button=btn, page=page, columns={}, sections={} }
+        local function activate()
+            self:ClosePopup()
+            local prev = self.current
+            self.current = tab
+            if prev then prev.Page.Visible = false; prev.Paint() end
+            page.Visible = true
+            paint()
+        end
+        tab.Select = activate
+        btn.MouseButton1Click:Connect(activate)
 
-        local headerFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(1,0,0,48), LayoutOrder=0 })
-        headerFrame.Parent = page
+        -- columns
+        local function makeColumn(side)
+            local holder = mk("Frame", {
+                Size = U2(0.5, -3, 1, 0), BorderSizePixel = 0,
+                Position = side == "Left" and U2(0, 0, 0, 0) or U2(0.5, 3, 0, 0),
+            }, page)
+            reg(holder, function(o) o.BackgroundColor3 = THEME.panel; o.BackgroundTransparency = 0.35 end)
+            stroke(holder, "stroke", 1)
+            local scroll = mk("ScrollingFrame", {
+                Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+                ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                ScrollingDirection = Enum.ScrollingDirection.Y,
+            }, holder)
+            reg(scroll, function(o) o.ScrollBarImageColor3 = THEME.accent end)
+            mk("UIPadding", {
+                PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12),
+                PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10),
+            }, scroll)
+            mk("UIListLayout", { Padding = UDim.new(0, 16), SortOrder = Enum.SortOrder.LayoutOrder }, scroll)
+            connect(scroll:GetPropertyChangedSignal("CanvasPosition"), function() self:ClosePopup() end)
+            return { scroll = scroll, n = 0 }
+        end
+        local columns = { Left = makeColumn("Left"), Right = makeColumn("Right") }
 
-        local pageTitle = mk("TextLabel", { BackgroundTransparency=1, Size=UDim2.new(1,0,0,28), Font=Enum.Font.GothamBold, TextSize=24, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.text, Text=name })
-        pageTitle.Parent = headerFrame
-
-        local pageSub = mk("TextLabel", { BackgroundTransparency=1, Position=UDim2.new(0,0,0,28), Size=UDim2.new(1,0,0,20), Font=Enum.Font.Gotham, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.subtext, Text="General features and core functions." })
-        pageSub.Parent = headerFrame
-
+        ----------------------------------------------------------------
+        -- sections
+        ----------------------------------------------------------------
         function tab:AddSection(so)
             so = so or {}
-            local side = so.Side or "Left"
-            local key = side
-            local col = self.columns[key]
-            if not col then
-                local colFrame = mk("Frame", {
-                    BackgroundTransparency=1, Size=UDim2.new(0.5,-8,0,0),
-                    Position = side == "Left" and UDim2.new(0,0,0,0) or UDim2.new(0.5,8,0,0),
-                    AutomaticSize=Enum.AutomaticSize.Y,
-                    LayoutOrder = side == "Left" and 1 or 2,
-                })
-                colFrame.Parent = self.page
-                local ll = mk("UIListLayout", {Padding=UDim.new(0,12), SortOrder=Enum.SortOrder.LayoutOrder}); ll.Parent = colFrame
-                col = { frame=colFrame, list=ll }
-                self.columns[key] = col
-            end
+            local col = columns[so.Side == "Right" and "Right" or "Left"]
+            col.n = col.n + 1
 
-            local secFrame = mk("Frame", {
-                BackgroundColor3=THEME.panel,
-                BackgroundTransparency=0,
-                BorderSizePixel=0, Size=UDim2.new(1,0,0,0),
-                AutomaticSize=Enum.AutomaticSize.Y,
-                LayoutOrder=#self.sections+1,
-            })
-            secFrame.Parent = col.frame
-            local sc = mk("UICorner", {CornerRadius=UDim.new(0, THEME.radius)}); sc.Parent = secFrame
-            local ss = mk("UIStroke", {Color=THEME.stroke, Thickness=1, Transparency=0.0}); ss.Parent = secFrame
+            local sec = mk("Frame", {
+                Size = U2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1, LayoutOrder = col.n,
+            }, col.scroll)
+            mk("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, sec)
 
-            local spad = mk("UIPadding", {PaddingLeft=UDim.new(0,16), PaddingRight=UDim.new(0,16), PaddingTop=UDim.new(0,16), PaddingBottom=UDim.new(0,16)}); spad.Parent = secFrame
+            -- header: "— Title ————"
+            local sname = so.Name or "Section"
+            local head = mk("Frame", { Size = U2(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = 0 }, sec)
+            local dash = mk("Frame", { Size = U2(0, 12, 0, 1), Position = U2(0, 0, 0.5, 0), BorderSizePixel = 0 }, head)
+            reg(dash, function(o) o.BackgroundColor3 = lineColor() end)
+            local tw = TextService:GetTextSize(sname, 15, FONT, V2(1000, 100)).X
+            local hl = text(head, sname, 15)
+            hl.Position = UDim2.fromOffset(18, 0)
+            hl.Size = UDim2.fromOffset(tw + 2, 20)
+            local x0 = 18 + tw + 10
+            local hline = mk("Frame", { Position = U2(0, x0, 0.5, 0), Size = U2(1, -x0, 0, 1), BorderSizePixel = 0 }, head)
+            reg(hline, function(o) o.BackgroundColor3 = lineColor() end)
 
-            local body = mk("Frame", {BackgroundTransparency=1, Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y})
-            body.Parent = secFrame
-            local bodyList = mk("UIListLayout", {Padding=UDim.new(0,12), SortOrder=Enum.SortOrder.LayoutOrder}); bodyList.Parent = body
+            local section = { Frame = sec }
+            local n = 0
+            local lastDivider = true -- nothing above the first control
 
-            self.sections[#self.sections+1] = secFrame
-            reg(secFrame, function(o)
-                o.BackgroundColor3 = THEME.panel
-                ss.Color = THEME.stroke
-            end)
-
-            local section = {}
-
+            local function nextOrder() n = n + 1; return n end
             local function row(h)
-                local r = mk("Frame", {BackgroundTransparency=1, Size=UDim2.new(1,0,0,h or 32), LayoutOrder=#body:GetChildren()})
-                r.Parent = body
-                return r
+                lastDivider = false
+                return mk("Frame", { Size = U2(1, 0, 0, h), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, sec)
+            end
+            local function addDivider()
+                if lastDivider then return end
+                local d = mk("Frame", { Size = U2(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = nextOrder() }, sec)
+                bg(d, "stroke")
+                lastDivider = true
+            end
+            local function maybeDivider(o)
+                if o.Divider ~= false then addDivider() end
             end
 
-            function section:AddToggle(to)
-                to = to or {}
-                local r = row(32)
+            function section:AddDivider() addDivider() end
 
-                local tIconFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(0,20,0,20), Position=UDim2.new(0,0,0.5,0), AnchorPoint=Vector2.new(0,0.5) })
-                tIconFrame.Parent = r
-                CreateIcon(to.Icon or "Play", 20, THEME.text, tIconFrame)
+            ------------------------------------------------------------
+            -- toggle (checkbox)
+            ------------------------------------------------------------
+            function section:AddToggle(o)
+                o = o or {}
+                local r = row(22)
+                local box = mk("Frame", {
+                    Size = UDim2.fromOffset(18, 18), Position = U2(0, 0, 0.5, 0),
+                    AnchorPoint = V2(0, 0.5), BorderSizePixel = 0,
+                }, r)
+                bg(box, "box")
+                stroke(box, "stroke", 1)
+                local check = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, box)
+                bar(check, 6, 2, 5.75, 11, 49)
+                bar(check, 11, 2, 10.75, 9, -51)
+                local lbl = text(r, o.Name or "Toggle", 14)
+                lbl.Position = UDim2.fromOffset(34, 0)
+                lbl.Size = U2(1, -34, 1, 0)
+                local click = mk("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "" }, r)
 
-                local lbl = mk("TextLabel", {BackgroundTransparency=1, Position=UDim2.new(0,32,0,0), Size=UDim2.new(1,-80,1,0), Font=Enum.Font.Gotham, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.text, Text=to.Name or "Toggle"})
-                lbl.Parent = r
-
-                local sw = mk("Frame", {BackgroundColor3=THEME.stroke, BorderSizePixel=0, Size=UDim2.new(0,42,0,24), Position=UDim2.new(1,-42,0.5,0), AnchorPoint=Vector2.new(0,0.5)})
-                sw.Parent = r
-                local sc2 = mk("UICorner", {CornerRadius=UDim.new(1,0)}); sc2.Parent = sw
-                local knob = mk("Frame", {BackgroundColor3=THEME.text, BorderSizePixel=0, Size=UDim2.new(0,18,0,18), Position=UDim2.new(0,3,0.5,0), AnchorPoint=Vector2.new(0,0.5)})
-                knob.Parent = sw
-                local kc = mk("UICorner", {CornerRadius=UDim.new(1,0)}); kc.Parent = knob
-
-                local state = to.Default and true or false
-                local function paint()
-                    sw.BackgroundColor3 = state and THEME.accent or THEME.stroke
-                    knob.Position = state and UDim2.new(1,-21,0.5,0) or UDim2.new(0,3,0.5,0)
-                end
-                paint()
-                reg(sw, function(o) o.BackgroundColor3 = state and THEME.accent or THEME.stroke end)
-                reg(lbl, function(o) o.TextColor3 = THEME.text end)
-                reg(knob, function(o) o.BackgroundColor3 = Color3.fromRGB(255,255,255) end)
-
-                local click = mk("TextButton", {BackgroundTransparency=1, Size=UDim2.new(1,0,1,0), Text=""})
-                click.Parent = r
+                local state = o.Default and true or false
+                check.Visible = state
                 local api = {}
                 function api:Get() return state end
-                function api:Set(v)
+                function api:Set(v, silent)
                     state = v and true or false
-                    paint()
-                    if to.Callback then pcall(to.Callback, state) end
+                    check.Visible = state
+                    if not silent then fire(o.Callback, state) end
                 end
                 click.MouseButton1Click:Connect(function() api:Set(not state) end)
-                if to.Callback then pcall(to.Callback, state) end
                 return api
             end
 
-            function section:AddDropdown(do_)
-                do_ = do_ or {}
-                local r = row(32)
+            ------------------------------------------------------------
+            -- keybind
+            ------------------------------------------------------------
+            function section:AddKeybind(o)
+                o = o or {}
+                maybeDivider(o)
+                local r = row(46)
+                local lbl = text(r, o.Name or "Keybind", 14)
+                lbl.Size = U2(1, 0, 0, 16)
+                local box = mk("TextButton", {
+                    Position = U2(0, 0, 0, 20), Size = U2(1, 0, 0, 26), AutoButtonColor = false, BorderSizePixel = 0,
+                    Font = FONT, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Text = "None",
+                }, r)
+                mk("UIPadding", { PaddingLeft = UDim.new(0, 10) }, box)
+                bg(box, "box")
+                reg(box, function(x) x.TextColor3 = THEME.text end)
+                stroke(box, "stroke", 1)
 
-                local tIconFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(0,20,0,20), Position=UDim2.new(0,0,0.5,0), AnchorPoint=Vector2.new(0,0.5) })
-                tIconFrame.Parent = r
-                CreateIcon(do_.Icon or "Layers", 20, THEME.text, tIconFrame)
-
-                local lbl = mk("TextLabel", {BackgroundTransparency=1, Position=UDim2.new(0,32,0,0), Size=UDim2.new(0.5,0,1,0), Font=Enum.Font.Gotham, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.text, Text=do_.Name or "Dropdown"})
-                lbl.Parent = r
-
-                local btn = mk("TextButton", {BackgroundColor3=THEME.bg, BorderSizePixel=0, Size=UDim2.new(0,120,0,32), Position=UDim2.new(1,-120,0,0), Font=Enum.Font.Gotham, TextSize=12, TextColor3=THEME.text, Text=tostring(do_.Default or (do_.Values and do_.Values[1]) or "")})
-                btn.Parent = r
-                local bc = mk("UICorner", {CornerRadius=UDim.new(0,6)}); bc.Parent = btn
-                local bs = mk("UIStroke", {Color=THEME.stroke, Thickness=1, Transparency=0.0}); bs.Parent = btn
-
-                local chevronFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(0,14,0,14), Position=UDim2.new(1,-24,0.5,0), AnchorPoint=Vector2.new(0,0.5) })
-                chevronFrame.Parent = btn
-                CreateIcon("ChevronDown", 14, THEME.subtext, chevronFrame)
-
-                local menu = mk("Frame", {BackgroundColor3=THEME.panel, BorderSizePixel=0, Size=UDim2.new(0,120,0,0), Position=UDim2.new(0,0,1,4), Visible=false, AutomaticSize=Enum.AutomaticSize.Y, ZIndex=50})
-                menu.Parent = btn
-                local mc = mk("UICorner", {CornerRadius=UDim.new(0,6)}); mc.Parent = menu
-                local ms = mk("UIStroke", {Color=THEME.stroke, Thickness=1, Transparency=0.0}); ms.Parent = menu
-                local mll = mk("UIListLayout", {Padding=UDim.new(0,1), SortOrder=Enum.SortOrder.LayoutOrder}); mll.Parent = menu
-                local mp = mk("UIPadding", {PaddingTop=UDim.new(0,4), PaddingBottom=UDim.new(0,4)}); mp.Parent = menu
-
-                local cur = tostring(do_.Default or (do_.Values and do_.Values[1]) or "")
-                for i, v in ipairs(do_.Values or {}) do
-                    local it = mk("TextButton", {BackgroundTransparency=1, Size=UDim2.new(1,0,0,24), Font=Enum.Font.Gotham, TextSize=12, TextColor3=THEME.text, Text=tostring(v), TextXAlignment=Enum.TextXAlignment.Center, LayoutOrder=i})
-                    it.Parent = menu
-                    it.MouseButton1Click:Connect(function()
-                        cur = tostring(v); btn.Text = cur; menu.Visible = false
-                        if do_.Callback then pcall(do_.Callback, v) end
-                    end)
-                    reg(it, function(o) o.TextColor3 = THEME.text end)
-                end
-
-                btn.MouseButton1Click:Connect(function() menu.Visible = not menu.Visible end)
-                reg(btn, function(o) o.BackgroundColor3 = THEME.bg; o.TextColor3 = THEME.text end)
-                reg(menu, function(o) o.BackgroundColor3 = THEME.panel end)
-                reg(lbl, function(o) o.TextColor3 = THEME.text end)
+                local key = o.Default
+                local listening = false
+                local function paint() box.Text = listening and "..." or (key and key.Name or "None") end
+                paint()
+                box.MouseButton1Click:Connect(function() listening = true; paint() end)
+                connect(UIS.InputBegan, function(i, gp)
+                    if listening then
+                        if i.UserInputType == Enum.UserInputType.Keyboard then
+                            listening = false
+                            if i.KeyCode == Enum.KeyCode.Escape or i.KeyCode == Enum.KeyCode.Backspace then
+                                key = nil
+                            else
+                                key = i.KeyCode
+                            end
+                            paint()
+                            fire(o.Callback, key)
+                        end
+                        return
+                    end
+                    if not gp and key and i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode == key then
+                        fire(o.Pressed, key)
+                    end
+                end)
                 local api = {}
-                function api:Get() return cur end
-                function api:Set(v) cur = tostring(v); btn.Text = cur; if do_.Callback then pcall(do_.Callback, v) end end
-                if do_.Callback then pcall(do_.Callback, do_.Default or (do_.Values and do_.Values[1])) end
+                function api:Get() return key end
+                function api:Set(k, silent)
+                    key = k
+                    paint()
+                    if not silent then fire(o.Callback, key) end
+                end
                 return api
             end
 
-            function section:AddSlider(so)
-                so = so or {}
-                local min, max = so.Min or 0, so.Max or 100
-                local r = row(44)
+            ------------------------------------------------------------
+            -- slider
+            ------------------------------------------------------------
+            function section:AddSlider(o)
+                o = o or {}
+                maybeDivider(o)
+                local min, max = o.Min or 0, o.Max or 100
+                local step = o.Increment or 1
+                local decimals = o.Decimals or ((step % 1 ~= 0) and 2 or 0)
+                local value = math.clamp(o.Default or min, min, max)
 
-                local tIconFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(0,20,0,20), Position=UDim2.new(0,0,0,2) })
-                tIconFrame.Parent = r
-                CreateIcon(so.Icon or "Zap", 20, THEME.text, tIconFrame)
+                local r = row(42)
+                local lbl = text(r, o.Name or "Slider", 14)
+                lbl.Size = U2(1, 0, 0, 16)
+                local track = mk("Frame", { Position = U2(0, 0, 0, 22), Size = U2(1, -52, 0, 18), BorderSizePixel = 0 }, r)
+                bg(track, "box")
+                stroke(track, "stroke", 1)
+                local holder = mk("Frame", { Position = UDim2.fromOffset(2, 2), Size = U2(1, -4, 1, -4), BackgroundTransparency = 1 }, track)
+                local fill = mk("Frame", { Size = U2(0, 0, 1, 0), BorderSizePixel = 0 }, holder)
+                bg(fill, "accent")
+                local valLbl = text(r, "", 14)
+                valLbl.Position = U2(1, -44, 0, 22)
+                valLbl.Size = UDim2.fromOffset(44, 18)
+                valLbl.TextXAlignment = Enum.TextXAlignment.Right
 
-                local lbl = mk("TextLabel", {BackgroundTransparency=1, Position=UDim2.new(0,32,0,0), Size=UDim2.new(1,-60,0,20), Font=Enum.Font.Gotham, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.text, Text=so.Name or "Slider"})
-                lbl.Parent = r
-                local val = mk("TextLabel", {BackgroundTransparency=1, Size=UDim2.new(0,60,0,20), Position=UDim2.new(1,-60,0,0), Font=Enum.Font.Gotham, TextSize=12, TextXAlignment=Enum.TextXAlignment.Right, TextColor3=THEME.subtext, Text=""})
-                val.Parent = r
-                local track = mk("Frame", {BackgroundColor3=THEME.stroke, BorderSizePixel=0, Size=UDim2.new(1,0,0,4), Position=UDim2.new(0,0,0,32)})
-                track.Parent = r
-                local tc = mk("UICorner", {CornerRadius=UDim.new(1,0)}); tc.Parent = track
-                local fill = mk("Frame", {BackgroundColor3=THEME.text, BorderSizePixel=0, Size=UDim2.new(0,0,1,0)})
-                fill.Parent = track
-                local fc = mk("UICorner", {CornerRadius=UDim.new(1,0)}); fc.Parent = fill
-                local knob = mk("Frame", {BackgroundColor3=THEME.text, BorderSizePixel=0, Size=UDim2.new(0,10,0,10), AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0,0,0.5,0)})
-                knob.Parent = track
-                local kc = mk("UICorner", {CornerRadius=UDim.new(1,0)}); kc.Parent = knob
-                local raw = so.Default or min
-                local function clampn(v) return math.clamp(v, min, max) end
+                local function snap(x)
+                    x = min + math.floor((x - min) / step + 0.5) * step
+                    return math.clamp(x, min, max)
+                end
                 local function paint()
-                    local t = (raw - min) / math.max(max - min, 1e-6)
-                    fill.Size = UDim2.new(t,0,1,0)
-                    knob.Position = UDim2.new(t,0,0.5,0)
-                    val.Text = string.format("%d%s", math.floor(raw+0.5), so.Suffix or "")
+                    local t = (value - min) / math.max(max - min, 1e-9)
+                    fill.Size = U2(t, 0, 1, 0)
+                    valLbl.Text = string.format("%." .. decimals .. "f", value) .. (o.Suffix or "")
                 end
                 paint()
-                reg(fill, function(o) o.BackgroundColor3 = THEME.text end)
-                reg(knob, function(o) o.BackgroundColor3 = THEME.text end)
-                reg(val, function(o) o.TextColor3 = THEME.subtext end)
-                reg(lbl, function(o) o.TextColor3 = THEME.text end)
-                local dragging = false
-                local function setFromX(x)
-                    local absX = track.AbsolutePosition.X
-                    local w = track.AbsoluteSize.X
-                    local t = math.clamp((x - absX) / math.max(w,1), 0, 1)
-                    raw = clampn(min + t*(max-min))
-                    paint()
-                    if so.Callback then pcall(so.Callback, raw) end
+
+                local down = false
+                local function fromMouse()
+                    local m = UIS:GetMouseLocation()
+                    local t = math.clamp((m.X - holder.AbsolutePosition.X) / math.max(holder.AbsoluteSize.X, 1), 0, 1)
+                    local nv = snap(min + t * (max - min))
+                    if nv ~= value then
+                        value = nv
+                        paint()
+                        fire(o.Callback, value)
+                    end
                 end
                 track.InputBegan:Connect(function(i)
-                    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                        dragging = true; setFromX(i.Position.X)
-                    end
+                    if isPress(i) then down = true; fromMouse() end
                 end)
-                UIS.InputChanged:Connect(function(i)
-                    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-                        setFromX(i.Position.X)
-                    end
+                connect(UIS.InputChanged, function(i)
+                    if down and isMove(i) then fromMouse() end
                 end)
-                UIS.InputEnded:Connect(function(i)
-                    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
+                connect(UIS.InputEnded, function(i)
+                    if isPress(i) then down = false end
                 end)
+
                 local api = {}
-                function api:Get() return raw end
-                function api:Set(v) raw = clampn(v); paint(); if so.Callback then pcall(so.Callback, raw) end end
-                if so.Callback then pcall(so.Callback, raw) end
+                function api:Get() return value end
+                function api:Set(v, silent)
+                    value = snap(v)
+                    paint()
+                    if not silent then fire(o.Callback, value) end
+                end
                 return api
             end
 
-            function section:AddColorPicker(cp)
-                cp = cp or {}
-                local r = row(32)
-
-                local tIconFrame = mk("Frame", { BackgroundTransparency=1, Size=UDim2.new(0,20,0,20), Position=UDim2.new(0,0,0.5,0), AnchorPoint=Vector2.new(0,0.5) })
-                tIconFrame.Parent = r
-                CreateIcon(cp.Icon or "Eye", 20, THEME.text, tIconFrame)
-
-                local lbl = mk("TextLabel", {BackgroundTransparency=1, Position=UDim2.new(0,32,0,0), Size=UDim2.new(1,-64,1,0), Font=Enum.Font.Gotham, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, TextColor3=THEME.text, Text=cp.Name or "Color"})
-                lbl.Parent = r
-                local cur = cp.Default or Color3.fromRGB(255,255,255)
-                local sw = mk("TextButton", {BackgroundColor3=cur, BorderSizePixel=0, Size=UDim2.new(0,24,0,18), Position=UDim2.new(1,-24,0.5,0), AnchorPoint=Vector2.new(0,0.5), Text=""})
-                sw.Parent = r
-                local sc = mk("UICorner", {CornerRadius=UDim.new(0,3)}); sc.Parent = sw
-                local ss = mk("UIStroke", {Color=THEME.stroke, Thickness=1, Transparency=0.2}); ss.Parent = sw
-                reg(lbl, function(o) o.TextColor3 = THEME.text end)
-
-                local pickerGui = mk("ScreenGui", {Name="IMP_ColorPicker", ResetOnSpawn=false, DisplayOrder=200})
-                pcall(function() pickerGui.Parent = gethui() end)
-                if not pickerGui.Parent then pickerGui.Parent = LP:WaitForChild("PlayerGui") end
-                local pf = mk("Frame", {BackgroundColor3=THEME.panel, BorderSizePixel=0, Size=UDim2.new(0,240,0,200), Visible=false})
-                pf.Parent = pickerGui
-                local pc = mk("UICorner", {CornerRadius=UDim.new(0,6)}); pc.Parent = pf
-                local ps = mk("UIStroke", {Color=THEME.stroke, Thickness=1}); ps.Parent = pf
-                local pr = mk("Frame", {BackgroundColor3=Color3.fromRGB(255,0,0), Size=UDim2.new(1,-20,0,120), Position=UDim2.new(0,10,0,10), BorderSizePixel=0, ClipsDescendants=true})
-                pr.Parent = pf
-                local prc = mk("UICorner", {CornerRadius=UDim.new(0,4)}); prc.Parent = pr
-                local sv = mk("Frame", {BackgroundColor3=Color3.fromRGB(255,255,255), Size=UDim2.new(0,12,1,0), Position=UDim2.new(0,0,0,0), BorderSizePixel=0, ZIndex=2})
-                sv.Parent = pr
-                local sh = mk("Frame", {BackgroundColor3=Color3.fromRGB(0,0,0), Size=UDim2.new(1,0,0,0), Position=UDim2.new(0,0,1,0), BorderSizePixel=0, ZIndex=2, BackgroundTransparency=0})
-                sh.Parent = pr
-                local sr = mk("Frame", {BackgroundColor3=Color3.fromRGB(255,0,0), Size=UDim2.new(1,0,1,0), BorderSizePixel=0, ZIndex=1})
-                sr.Parent = pr
-                local rS = mk("UIGradient", {Rotation=0, Color=ColorSequence.new(Color3.fromRGB(255,255,255), Color3.fromRGB(255,0,0)), Transparency=NumberSequence.new{NumberSequenceKeypoint.new(0,1), NumberSequenceKeypoint.new(1,0)}}); rS.Parent = sr
-                local svG = mk("UIGradient", {Rotation=90, Color=ColorSequence.new(Color3.fromRGB(0,0,0), Color3.fromRGB(255,255,255)), Transparency=NumberSequence.new{NumberSequenceKeypoint.new(0,0), NumberSequenceKeypoint.new(1,1)}}); svG.Parent = sv
-                local shG = mk("UIGradient", {Rotation=90, Color=ColorSequence.new(Color3.fromRGB(0,0,0), Color3.fromRGB(0,0,0)), Transparency=NumberSequence.new{NumberSequenceKeypoint.new(0,0), NumberSequenceKeypoint.new(1,1)}}); shG.Parent = sh
-                local hsv = {h=0,s=1,v=1}
-                local hsvToColor = function() return Color3.fromHSV(hsv.h,hsv.s,hsv.v) end
-                local refresh = function()
-                    local c = hsvToColor()
-                    pr.BackgroundColor3 = Color3.fromHSV(hsv.h,1,1)
-                    sv.Position = UDim2.new(math.clamp(hsv.s,0,1),0,0,0)
-                    sh.Position = UDim2.new(0,0,math.clamp(1-hsv.v,0,1),0)
-                    sw.BackgroundColor3 = c
-                    if cp.Callback then pcall(cp.Callback, c) end
+            ------------------------------------------------------------
+            -- dropdown
+            ------------------------------------------------------------
+            function section:AddDropdown(o)
+                o = o or {}
+                maybeDivider(o)
+                local hasLabel = o.Name ~= nil
+                local r = row(hasLabel and 46 or 26)
+                if hasLabel then
+                    local lbl = text(r, o.Name, 14)
+                    lbl.Size = U2(1, 0, 0, 16)
                 end
-                local dragging = false
-                local function pick(x,y)
-                    local abs = pr.AbsolutePosition
-                    local sz = pr.AbsoluteSize
-                    local sx = math.clamp((x-abs.X)/math.max(sz.X,1),0,1)
-                    local sy = math.clamp((y-abs.Y)/math.max(sz.Y,1),0,1)
-                    hsv.s = sx; hsv.v = 1 - sy
+                local box = mk("TextButton", {
+                    Position = U2(0, 0, 0, hasLabel and 20 or 0), Size = U2(1, 0, 0, 26),
+                    AutoButtonColor = false, BorderSizePixel = 0, Font = FONT, TextSize = 14,
+                    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = "",
+                }, r)
+                mk("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 26) }, box)
+                bg(box, "box")
+                reg(box, function(x) x.TextColor3 = THEME.text end)
+                stroke(box, "stroke", 1)
+                chevron(box)
+
+                local values = o.Values or {}
+                local current = o.Default
+                if current == nil then current = values[1] end
+
+                local menu = mk("Frame", { Visible = false, BorderSizePixel = 0, ZIndex = 20 }, overlay)
+                bg(menu, "box")
+                stroke(menu, "gold", 1)
+                local list = mk("ScrollingFrame", {
+                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+                    ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                }, menu)
+                reg(list, function(x) x.ScrollBarImageColor3 = THEME.accent end)
+                mk("UIPadding", {
+                    PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2),
+                    PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2),
+                }, list)
+                mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, list)
+
+                local api = {}
+                local items = {}
+                local function paintItems()
+                    for _, it in ipairs(items) do
+                        it.btn.TextColor3 = (it.value == current) and THEME.accent or THEME.text
+                        it.btn.BackgroundColor3 = THEME.stroke
+                    end
+                end
+                reg(menu, function() paintItems() end)
+
+                local function setCurrent(v, silent)
+                    current = v
+                    box.Text = current ~= nil and tostring(current) or ""
+                    paintItems()
+                    if not silent then fire(o.Callback, current) end
+                end
+
+                local function rebuild()
+                    for _, it in ipairs(items) do it.btn:Destroy() end
+                    items = {}
+                    for i, v in ipairs(values) do
+                        local b = mk("TextButton", {
+                            Size = U2(1, 0, 0, 24), BackgroundTransparency = 1, BorderSizePixel = 0,
+                            AutoButtonColor = false, Font = FONT, TextSize = 14, Text = tostring(v),
+                            TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = i,
+                        }, list)
+                        mk("UIPadding", { PaddingLeft = UDim.new(0, 8) }, b)
+                        b.MouseEnter:Connect(function() b.BackgroundTransparency = 0.6 end)
+                        b.MouseLeave:Connect(function() b.BackgroundTransparency = 1 end)
+                        b.MouseButton1Click:Connect(function()
+                            setCurrent(v)
+                            self:ClosePopup()
+                        end)
+                        items[#items + 1] = { btn = b, value = v }
+                    end
+                    paintItems()
+                end
+                rebuild()
+                setCurrent(current, true)
+
+                box.MouseButton1Click:Connect(function()
+                    if popup and popup.frame == menu then
+                        self:ClosePopup()
+                    else
+                        local w = box.AbsoluteSize.X
+                        local h = math.max(1, math.min(#values, 6)) * 24 + 4
+                        openPopup(menu, box, w, h, false)
+                    end
+                end)
+
+                function api:Get() return current end
+                function api:Set(v, silent) setCurrent(v, silent) end
+                function api:SetValues(list2, keep)
+                    values = list2 or {}
+                    rebuild()
+                    local found = false
+                    for _, v in ipairs(values) do if v == current then found = true end end
+                    if not (keep and found) then setCurrent(values[1], true) else paintItems() end
+                end
+                return api
+            end
+
+            ------------------------------------------------------------
+            -- textbox
+            ------------------------------------------------------------
+            function section:AddTextbox(o)
+                o = o or {}
+                local r = row(26)
+                local box = mk("TextBox", {
+                    Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Font = FONT, TextSize = 14,
+                    Text = o.Default or "", PlaceholderText = o.Placeholder or o.Name or "",
+                    ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left,
+                }, r)
+                mk("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, box)
+                bg(box, "box")
+                reg(box, function(x) x.TextColor3 = THEME.text; x.PlaceholderColor3 = THEME.subtext end)
+                local st = stroke(box, "stroke", 1)
+                box.Focused:Connect(function() st.Color = THEME.accent end)
+                box.FocusLost:Connect(function(enter)
+                    st.Color = THEME.stroke
+                    fire(o.Callback, box.Text, enter)
+                end)
+                local api = {}
+                function api:Get() return box.Text end
+                function api:Set(t) box.Text = t end
+                return api
+            end
+
+            ------------------------------------------------------------
+            -- buttons
+            ------------------------------------------------------------
+            function section:AddButton(o)
+                o = o or {}
+                local r = row(26)
+                local b = makeButton(r, o)
+                b.Size = UDim2.fromScale(1, 1)
+                return b
+            end
+
+            -- AddButtonRow({ {Name="Load", Callback=f}, {Name="Save", Callback=f} })
+            function section:AddButtonRow(list)
+                local r = row(26)
+                mk("UIListLayout", {
+                    FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                }, r)
+                local count = #list
+                local out = {}
+                for i, o in ipairs(list) do
+                    local b = makeButton(r, o)
+                    b.LayoutOrder = i
+                    b.Size = U2(1 / count, -(6 * (count - 1)) / count, 1, 0)
+                    out[i] = b
+                end
+                return out
+            end
+
+            ------------------------------------------------------------
+            -- label
+            ------------------------------------------------------------
+            function section:AddLabel(o)
+                o = o or {}
+                lastDivider = false
+                local l = text(sec, o.Text or "", 13, "sub")
+                l.Size = U2(1, 0, 0, 0)
+                l.AutomaticSize = Enum.AutomaticSize.Y
+                l.TextWrapped = true
+                l.LayoutOrder = nextOrder()
+                local api = {}
+                function api:Set(t) l.Text = t end
+                return api
+            end
+
+            ------------------------------------------------------------
+            -- colour picker (hue bar + saturation/value square + RGB inputs)
+            ------------------------------------------------------------
+            function section:AddColorPicker(o)
+                o = o or {}
+                local r = row(24)
+                local lbl = text(r, o.Name or "Color", 14)
+                lbl.Size = U2(1, -50, 1, 0)
+                local sw = mk("TextButton", {
+                    Size = UDim2.fromOffset(36, 18), Position = U2(1, 0, 0.5, 0), AnchorPoint = V2(1, 0.5),
+                    Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+                }, r)
+                stroke(sw, "stroke", 1)
+
+                local color = o.Default or Color3.new(1, 1, 1)
+                local h, s, v = color:ToHSV()
+
+                local W, H = 220, 190
+                local pop = mk("Frame", { Visible = false, Size = UDim2.fromOffset(W, H), BorderSizePixel = 0, ZIndex = 20 }, overlay)
+                bg(pop, "box")
+                stroke(pop, "gold", 1)
+
+                -- saturation / value square
+                local sv = mk("Frame", {
+                    Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(W - 16, 120),
+                    BorderSizePixel = 0, ClipsDescendants = true,
+                }, pop)
+                stroke(sv, "stroke", 1)
+                local white = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 2 }, sv)
+                mk("UIGradient", { Transparency = NumberSequence.new(0, 1) }, white)
+                local black = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 3 }, sv)
+                mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new(1, 0) }, black)
+                local svMark = mk("Frame", {
+                    Size = UDim2.fromOffset(10, 10), AnchorPoint = V2(0.5, 0.5), BackgroundTransparency = 1, ZIndex = 4,
+                }, sv)
+                mk("UICorner", { CornerRadius = UDim.new(1, 0) }, svMark)
+                mk("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, svMark)
+
+                -- hue bar
+                local hue = mk("Frame", {
+                    Position = UDim2.fromOffset(8, 136), Size = UDim2.fromOffset(W - 16, 12),
+                    BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+                }, pop)
+                stroke(hue, "stroke", 1)
+                mk("UIGradient", {
+                    Color = ColorSequence.new({
+                        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+                        ColorSequenceKeypoint.new(1 / 6, Color3.fromRGB(255, 255, 0)),
+                        ColorSequenceKeypoint.new(2 / 6, Color3.fromRGB(0, 255, 0)),
+                        ColorSequenceKeypoint.new(3 / 6, Color3.fromRGB(0, 255, 255)),
+                        ColorSequenceKeypoint.new(4 / 6, Color3.fromRGB(0, 0, 255)),
+                        ColorSequenceKeypoint.new(5 / 6, Color3.fromRGB(255, 0, 255)),
+                        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+                    }),
+                }, hue)
+                local hueMark = mk("Frame", {
+                    Size = U2(0, 4, 1, 4), AnchorPoint = V2(0.5, 0.5), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+                }, hue)
+                mk("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, hueMark)
+
+                -- RGB inputs
+                local fields = {}
+                local function refresh(exact)
+                    color = exact or Color3.fromHSV(h, s, v)
+                    sw.BackgroundColor3 = color
+                    sv.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+                    svMark.Position = UDim2.fromScale(s, 1 - v)
+                    hueMark.Position = U2(h, 0, 0.5, 0)
+                    local ch = { color.R, color.G, color.B }
+                    for i = 1, 3 do fields[i].Text = tostring(math.floor(ch[i] * 255 + 0.5)) end
+                end
+
+                local function readFields()
+                    local ch = { color.R, color.G, color.B }
+                    local rgb = {}
+                    for i = 1, 3 do
+                        local n = tonumber(fields[i].Text)
+                        rgb[i] = n and math.clamp(math.floor(n + 0.5), 0, 255) or math.floor(ch[i] * 255 + 0.5)
+                    end
+                    local c = Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+                    local nh, ns, nv = c:ToHSV()
+                    if ns > 0 and nv > 0 then h = nh end -- keep the hue for greys and black
+                    s, v = ns, nv
+                    refresh(c)
+                    fire(o.Callback, color)
+                end
+
+                local letters = { "R", "G", "B" }
+                for i = 1, 3 do
+                    local f = mk("Frame", {
+                        Position = UDim2.fromOffset(8 + (i - 1) * 70, 156), Size = UDim2.fromOffset(64, 24), BorderSizePixel = 0,
+                    }, pop)
+                    bg(f, "panel")
+                    stroke(f, "stroke", 1)
+                    local l = text(f, letters[i], 13, "sub")
+                    l.Position = UDim2.fromOffset(7, 0)
+                    l.Size = UDim2.fromOffset(12, 24)
+                    local tb = mk("TextBox", {
+                        Position = UDim2.fromOffset(20, 0), Size = U2(1, -26, 1, 0), BackgroundTransparency = 1,
+                        BorderSizePixel = 0, Font = FONT, TextSize = 13, Text = "0", ClearTextOnFocus = false,
+                        TextXAlignment = Enum.TextXAlignment.Right,
+                    }, f)
+                    reg(tb, function(x) x.TextColor3 = THEME.text end)
+                    tb.FocusLost:Connect(readFields)
+                    fields[i] = tb
+                end
+                refresh(color)
+
+                -- dragging
+                local svDown, hueDown = false, false
+                local function svFromMouse()
+                    local m = UIS:GetMouseLocation()
+                    s = math.clamp((m.X - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1), 0, 1)
+                    v = 1 - math.clamp((m.Y - sv.AbsolutePosition.Y) / math.max(sv.AbsoluteSize.Y, 1), 0, 1)
                     refresh()
+                    fire(o.Callback, color)
                 end
-                pr.InputBegan:Connect(function(i)
-                    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                        dragging = true; pick(i.Position.X, i.Position.Y)
-                    end
+                local function hueFromMouse()
+                    local m = UIS:GetMouseLocation()
+                    h = math.clamp((m.X - hue.AbsolutePosition.X) / math.max(hue.AbsoluteSize.X, 1), 0, 1)
+                    refresh()
+                    fire(o.Callback, color)
+                end
+                sv.InputBegan:Connect(function(i) if isPress(i) then svDown = true; svFromMouse() end end)
+                hue.InputBegan:Connect(function(i) if isPress(i) then hueDown = true; hueFromMouse() end end)
+                connect(UIS.InputChanged, function(i)
+                    if not isMove(i) then return end
+                    if svDown then svFromMouse() elseif hueDown then hueFromMouse() end
                 end)
-                UIS.InputChanged:Connect(function(i)
-                    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-                        pick(i.Position.X, i.Position.Y)
-                    end
+                connect(UIS.InputEnded, function(i)
+                    if isPress(i) then svDown = false; hueDown = false end
                 end)
-                UIS.InputEnded:Connect(function(i)
-                    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
-                end)
+
                 sw.MouseButton1Click:Connect(function()
-                    local p = UIS:GetMouseLocation()
-                    pf.Position = UDim2.new(0, p.X, 0, p.Y + 10)
-                    pf.Visible = not pf.Visible
+                    if popup and popup.frame == pop then
+                        self:ClosePopup()
+                    else
+                        openPopup(pop, sw, W, H, true)
+                    end
                 end)
-                reg(pf, function(o) o.BackgroundColor3 = THEME.panel end)
+
                 local api = {}
-                function api:Get() return hsvToColor() end
-                function api:Set(c) local h,s,v = c:ToHSV(); hsv.h,hsv.s,hsv.v = h,s,v; refresh() end
-                if cp.Callback then pcall(cp.Callback, cur) end
+                function api:Get() return color end
+                function api:Set(c, silent)
+                    h, s, v = c:ToHSV()
+                    refresh(c)
+                    if not silent then fire(o.Callback, color) end
+                end
                 return api
-            end
-
-            function section:AddButton(bo)
-                bo = bo or {}
-                local r = mk("TextButton", {BackgroundColor3=THEME.panel, BorderSizePixel=0, Size=UDim2.new(1,0,0,32), Font=Enum.Font.Gotham, TextSize=14, TextColor3=THEME.text, Text=bo.Name or "Button", LayoutOrder=#body:GetChildren()})
-                r.Parent = body
-                local c = mk("UICorner", {CornerRadius=UDim.new(0,6)}); c.Parent = r
-                local s = mk("UIStroke", {Color=THEME.stroke, Thickness=1, Transparency=0.3}); s.Parent = r
-                r.MouseButton1Click:Connect(function() if bo.Callback then pcall(bo.Callback) end end)
-                reg(r, function(o) o.BackgroundColor3 = THEME.panel; o.TextColor3 = THEME.text end)
-                return r
-            end
-
-            function section:AddLabel(lo)
-                lo = lo or {}
-                local r = mk("TextLabel", {BackgroundTransparency=1, Size=UDim2.new(1,0,0,20), Font=Enum.Font.Gotham, TextSize=12, TextColor3=THEME.subtext, Text=lo.Text or "", TextXAlignment=Enum.TextXAlignment.Left, LayoutOrder=#body:GetChildren()})
-                r.Parent = body
-                reg(r, function(o) o.TextColor3 = THEME.subtext end)
-                return r
             end
 
             return section
         end
 
-        local function activate(t)
-            for _, o in ipairs(self.tabs) do
-                o.page.Visible = false
-                o.button.BackgroundTransparency = 1
-                o.button.TextColor3 = THEME.subtext
-                for _, child in ipairs(o.button:GetChildren()) do
-                    if child:IsA("Frame") then
-                        for _, c2 in ipairs(child:GetChildren()) do
-                            if c2:IsA("ImageLabel") then c2.ImageColor3 = THEME.subtext end
-                        end
-                    end
-                end
-            end
-            t.page.Visible = true
-            t.button.BackgroundTransparency = 0
-            t.button.BackgroundColor3 = THEME.panelAlt
-            t.button.TextColor3 = THEME.text
-            for _, child in ipairs(t.button:GetChildren()) do
-                if child:IsA("Frame") then
-                    for _, c2 in ipairs(child:GetChildren()) do
-                        if c2:IsA("ImageLabel") then c2.ImageColor3 = THEME.text end
-                    end
-                end
-            end
-            self.current = t
-        end
-        btn.MouseButton1Click:Connect(function() activate(tab) end)
-        reg(btn, function(o)
-            if self.current == tab then o.BackgroundColor3 = THEME.panelAlt; o.TextColor3 = THEME.text else o.BackgroundColor3 = THEME.bg; o.TextColor3 = THEME.subtext end
-        end)
-        self.tabs[#self.tabs+1] = tab
-        if #self.tabs == 1 then activate(tab) end
+        self.tabs[#self.tabs + 1] = tab
+        if #self.tabs == 1 then activate() end
         return tab
     end
 
     return self
 end
 
-UI.Theme = THEME
-UI.Registry = _uiRegistry
-UI.ApplyTheme = ApplyTheme
-
+UI.new = UI.newWindow
 return UI
