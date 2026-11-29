@@ -927,3 +927,6 @@ end
 
 UI.new = UI.newWindow
 return UI
+UI.Theme = THEME
+UI.Registry = _uiRegistry
+UI.ApplyTheme = ApplyTheme
