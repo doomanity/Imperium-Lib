@@ -1437,21 +1437,79 @@ function UI.newWindow(opts)
     function window:AttachTooltip(obj, str) attachTooltip(obj, str) end
 
     window.query = ""
-    local function applyFilter(t)
-        if not t or not t.sections then return end
-        local q = window.query
-        for _, sec in ipairs(t.sections) do
-            local secMatch = q ~= "" and sec.name:find(q, 1, true) ~= nil
-            local any = false
-            for _, it in ipairs(sec.items) do
-                local vis = q == "" or secMatch or it.name:find(q, 1, true) ~= nil
-                it.row.Visible = vis
-                any = any or vis
+    local function makeCheck(o)
+        if type(o) ~= "table" then return nil end
+        if type(o.VisibleIf) == "function" then return o.VisibleIf end
+        local dep = o.DependsOn
+        if type(dep) ~= "table" or type(dep.Get) ~= "function" then return nil end
+        local want = o.Value
+        return function()
+            if dep.IsVisible and not dep:IsVisible() then return false end
+            local v = dep:Get()
+            if want == nil then
+                if type(v) == "table" then return #v > 0 end
+                return v ~= nil and v ~= false and v ~= ""
             end
-            for _, d in ipairs(sec.dividers) do d.Visible = q == "" end
-            sec.frame.Visible = q == "" or any
+            local wants = type(want) == "table" and want or { want }
+            local vals = type(v) == "table" and v or { v }
+            for _, a in ipairs(wants) do
+                for _, b in ipairs(vals) do
+                    if a == b then return true end
+                end
+            end
+            return false
         end
     end
+    local function passes(check)
+        if not check then return true end
+        local ok, r = pcall(check)
+        return ok and r and true or false
+    end
+
+    local function refreshSection(sec, q)
+        sec.shown = passes(sec.check)
+        local secMatch = q ~= "" and sec.name:find(q, 1, true) ~= nil
+        local entries, any = {}, false
+        for _, it in ipairs(sec.items) do
+            local depOk
+            if it.forced ~= nil then depOk = it.forced else depOk = passes(it.check) end
+            it.depOk = depOk and sec.shown
+            local vis = depOk and (q == "" or secMatch or it.name:find(q, 1, true) ~= nil)
+            if it.row.Visible ~= vis then it.row.Visible = vis end
+            any = any or vis
+            entries[#entries + 1] = { order = it.row.LayoutOrder, vis = vis }
+        end
+        for _, d in ipairs(sec.dividers) do entries[#entries + 1] = { order = d.LayoutOrder, divider = d } end
+        table.sort(entries, function(a, b) return a.order < b.order end)
+        local hasBefore, pending = false, nil
+        for _, e in ipairs(entries) do
+            if e.divider then
+                e.divider.Visible = false
+                if q == "" and hasBefore and not pending then
+                    pending, hasBefore = e.divider, false
+                end
+            elseif e.vis then
+                if pending then pending.Visible = true; pending = nil end
+                hasBefore = true
+            end
+        end
+        local vis = sec.shown and (any or (#sec.items == 0 and q == ""))
+        if sec.frame.Visible ~= vis then sec.frame.Visible = vis end
+    end
+
+    local function applyFilter(t)
+        if not t or not t.sections then return end
+        for _, sec in ipairs(t.sections) do refreshSection(sec, window.query) end
+    end
+    window.Refresh = function() applyFilter(window.current) end
+
+    local depT = 0
+    connect(RunService.RenderStepped, function(dt)
+        depT = depT + dt
+        if depT < 0.1 or not root.Visible then return end
+        depT = 0
+        applyFilter(window.current)
+    end)
     searchBox:GetPropertyChangedSignal("Text"):Connect(function()
         window.query = string.lower((searchBox.Text:gsub("^%s+", ""):gsub("%s+$", "")))
         applyFilter(window.current)
@@ -1962,7 +2020,7 @@ function UI.newWindow(opts)
             mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
 
             local section = { Frame = sec }
-            local secObj = { frame = sec, name = string.lower(sname), items = {}, dividers = {} }
+            local secObj = { frame = sec, name = string.lower(sname), items = {}, dividers = {}, check = makeCheck(so), shown = true }
             tab.sections[#tab.sections + 1] = secObj
             local n = 0
             local lastDivider = true
@@ -2725,6 +2783,35 @@ function UI.newWindow(opts)
                     function() return c2t(color) end,
                     function(v) local c = t2c(v); if c then api:Set(c) end end)
                 return api
+            end
+
+            for _, method in ipairs({
+                "AddToggle", "AddKeybind", "AddSlider", "AddDropdown", "AddTextbox", "AddButton",
+                "AddButtonRow", "AddColorPicker", "AddLabel", "AddParagraph", "AddCharacterView",
+            }) do
+                local original = section[method]
+                section[method] = function(self2, o, ...)
+                    local before = #secObj.items
+                    local api = original(self2, o, ...)
+                    if #secObj.items > before then
+                        local item = secObj.items[#secObj.items]
+                        item.check = makeCheck(o)
+                        item.depOk = true
+                        if type(api) == "table" then
+                            function api:SetVisible(v)
+                                if v == nil then item.forced = nil else item.forced = v and true or false end
+                                refreshSection(secObj, window.query)
+                            end
+                            function api:IsVisible() return item.depOk ~= false and secObj.shown ~= false end
+                        end
+                        refreshSection(secObj, window.query)
+                    end
+                    return api
+                end
+            end
+            function section:SetVisible(v)
+                secObj.check = v == false and function() return false end or nil
+                refreshSection(secObj, window.query)
             end
 
             return section

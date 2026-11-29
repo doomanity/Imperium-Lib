@@ -15,7 +15,7 @@ loader:Run(function()
 
     local main = win:AddTab({ Name = "Main", Width = 69 })
     local character = win:AddTab({ Name = "Character" })
-    win:AddTab({ Name = "Helper", Width = 77 })
+    local helper = win:AddTab({ Name = "Helper", Width = 77 })
     win:AddTab({ Name = "Misc", Width = 77 })
 
     local general = main:AddSection({ Name = "General", Side = "Left" })
@@ -46,6 +46,20 @@ loader:Run(function()
 
     local info = character:AddSection({ Name = "Info", Side = "Right" })
     info:AddParagraph({ Title = "Character view", Text = "Shows your own avatar. Drag to rotate, scroll to zoom." })
+
+    local debug = helper:AddSection({ Name = "Hitbox debug", Side = "Left" })
+    local show = debug:AddDropdown({ Name = "Show hitbox", Values = { "Server", "Client" }, Default = "Server" })
+    debug:AddColorPicker({ Name = "Server color", DependsOn = show, Value = "Server" })
+    debug:AddSlider({ Name = "Server thickness", Min = 1, Max = 5, Default = 2, DependsOn = show, Value = "Server" })
+    debug:AddColorPicker({ Name = "Client color", DependsOn = show, Value = "Client" })
+    local offset = debug:AddToggle({ Name = "Ping offset", DependsOn = show, Value = "Client" })
+    debug:AddSlider({ Name = "Offset ms", Min = 0, Max = 300, Default = 80, DependsOn = offset })
+
+    local feats = helper:AddSection({ Name = "Features", Side = "Right" })
+    local trail = feats:AddToggle({ Name = "Trail" })
+    local trailSettings = helper:AddSection({ Name = "Trail settings", Side = "Right", DependsOn = trail })
+    trailSettings:AddSlider({ Name = "Length", Min = 1, Max = 20, Default = 8 })
+    trailSettings:AddColorPicker({ Name = "Trail color" })
 
     win:LoadAutoloadConfig()
 end)
