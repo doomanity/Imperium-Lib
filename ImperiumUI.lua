@@ -1,37 +1,25 @@
 --!nocheck
--- Imperium UI Library v2.4
--- UI only: window, tabs, sections and controls. No networking, no logging.
---
--- local UI  = loadstring(game:HttpGet("<raw url of this file>"))()
--- local win = UI.newWindow({ Title = "Imperium", Mode = "glass" })
--- local tab = win:AddTab({ Name = "Main" })
--- local sec = tab:AddSection({ Name = "General", Side = "Left" })
--- sec:AddToggle({ Name = "Thing", Default = true, Callback = function(v) end })
 
 local UIS = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
+local LogService = game:GetService("LogService")
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 
 local FONT = Enum.Font.RobotoMono
-local FONT_FAMILY = "rbxasset://fonts/families/RobotoMono.json"
-local TS = 13 -- body text size
+local TS = 13
 
--- locked window size (proportions taken from the design mockup)
 local WIN_W, WIN_H = 520, 550
 
 local U2 = UDim2.new
 local V2 = Vector2.new
 local OFF = UDim2.fromOffset
 
-----------------------------------------------------------------------
--- theme
-----------------------------------------------------------------------
 local THEME = {
-    mode    = "glass", -- "glass" or "solid"
+    mode    = "glass",
     accent  = Color3.fromRGB(240, 192, 80),
     bg      = Color3.fromRGB(18, 18, 18),
     panel   = Color3.fromRGB(13, 13, 13),
@@ -41,19 +29,42 @@ local THEME = {
     text    = Color3.fromRGB(235, 235, 235),
     subtext = Color3.fromRGB(150, 150, 150),
 
-    -- animation / effects
-    neon        = false,    -- animation colour, false = follow accent
-    border      = "Runner", -- Runner, Twin, Pulse, Static, Off
-    speed       = 4,        -- seconds per border lap / pulse
-    effect      = "Net",    -- background effect, see EFFECT_NAMES
-    effectSpeed = 1,        -- background effect speed multiplier
-    mouseGlow   = true,     -- soft light that follows the mouse
-    opacity     = 1,        -- 0.2 .. 1, how see-through the whole window is
-    watermark   = true,     -- floating "Imperium | fps | time" label
-    keybindList = true,     -- floating list of bound keys
+    neon        = false,
+    border      = "Runner",
+    speed       = 4,
+    effect      = "Net",
+    effectSpeed = 1,
+    mouseGlow   = true,
+    opacity     = 1,
+    watermark   = true,
+    keybindList = true,
+    font        = "RobotoMono",
+    gradient    = false,
+    accent2     = Color3.fromRGB(255, 128, 64),
+    sounds      = true,
+    volume      = 0.5,
+    ripple      = true,
+    performance = false,
+    console     = false,
+    captureOutput = false,
 }
 
-local THEME_COLORS = { "accent", "bg", "panel", "box", "popup", "stroke", "text", "subtext" }
+local FONT_NAMES = { "RobotoMono", "Code", "Gotham", "Ubuntu", "SourceSans", "Roboto", "Montserrat", "Nunito", "Michroma", "Arcade" }
+local SOUNDS = {
+    Click = "rbxasset://sounds/clickfast.wav",
+    Toggle = "rbxasset://sounds/clickfast.wav",
+    Notify = "rbxasset://sounds/electronicpingshort.wav",
+}
+
+local function animate(obj, info, props)
+    if THEME.performance then
+        for k, v in pairs(props) do obj[k] = v end
+        return { Play = function() end, Completed = { Connect = function(_, f) task.defer(f) end } }
+    end
+    return TweenService:Create(obj, info, props)
+end
+
+local THEME_COLORS = { "accent", "accent2", "bg", "panel", "box", "popup", "stroke", "text", "subtext" }
 local BORDER_NAMES = { "Runner", "Twin", "Pulse", "Static", "Off" }
 local EFFECT_NAMES = { "None", "Net", "Grid", "Embers", "Stars", "Shine", "Rain", "Snow", "Aurora", "Matrix" }
 
@@ -90,17 +101,16 @@ local function snapshotAppearance()
     t.mode, t.border, t.speed = THEME.mode, THEME.border, THEME.speed
     t.effect, t.effectSpeed, t.mouseGlow = THEME.effect, THEME.effectSpeed, THEME.mouseGlow
     t.opacity, t.watermark, t.keybindList = THEME.opacity, THEME.watermark, THEME.keybindList
+    t.font, t.gradient, t.sounds, t.volume = THEME.font, THEME.gradient, THEME.sounds, THEME.volume
+    t.ripple, t.performance, t.console, t.captureOutput = THEME.ripple, THEME.performance, THEME.console, THEME.captureOutput
     return t
 end
 
--- background transparency per surface, per mode
 local MODES = {
     glass = { bg = 0.32, panel = 0.5, box = 0.4, popup = 0.04 },
     solid = { bg = 0,    panel = 0,    box = 0,    popup = 0 },
 }
 
--- final transparency = mode base, then scaled by the opacity slider
--- (popups stay readable). unknown keys = solid surface scaled by opacity.
 local function alpha(key)
     local m = MODES[THEME.mode] or MODES.glass
     local base = m[key] or 0
@@ -119,13 +129,16 @@ local function reg(obj, fn)
     pcall(fn, obj)
 end
 
+local function syncFont()
+    local ok, f = pcall(function() return Enum.Font[THEME.font] end)
+    FONT = (ok and f) or Enum.Font.RobotoMono
+end
+
 local function ApplyTheme()
+    syncFont()
     for _, e in ipairs(registry) do pcall(e.fn, e.obj) end
 end
 
-----------------------------------------------------------------------
--- helpers
-----------------------------------------------------------------------
 local function mk(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props or {}) do o[k] = v end
@@ -133,10 +146,14 @@ local function mk(class, props, parent)
     return o
 end
 
+local errorSinks = {}
 local function fire(cb, ...)
     if not cb then return end
     local ok, err = pcall(cb, ...)
-    if not ok then warn("[ImperiumUI] callback error: " .. tostring(err)) end
+    if not ok then
+        warn("[ImperiumUI] callback error: " .. tostring(err))
+        for _, f in ipairs(errorSinks) do pcall(f, tostring(err)) end
+    end
 end
 
 local function surface(obj, key)
@@ -146,23 +163,50 @@ local function surface(obj, key)
     end)
 end
 
+local BLACK = Color3.new(0, 0, 0)
+local function paintAccent(o, prop, g, darken)
+    local a, b = THEME.accent, THEME.accent2 or THEME.accent
+    if darken and darken > 0 then a, b = a:Lerp(BLACK, darken), b:Lerp(BLACK, darken) end
+    if THEME.gradient then
+        o[prop] = Color3.new(1, 1, 1)
+        g.Enabled = true
+        g.Color = ColorSequence.new(a, b)
+    else
+        o[prop] = a
+        g.Enabled = false
+    end
+end
+
+local function accentFill(obj, darken)
+    local g = mk("UIGradient", { Enabled = false }, obj)
+    reg(obj, function(o) paintAccent(o, "BackgroundColor3", g, darken) end)
+    return g
+end
+
 local function stroke(parent, kind, thickness, transparency)
-    local s = mk("UIStroke", {
+    local st = mk("UIStroke", {
         Thickness = thickness or 1,
         Transparency = transparency or 0,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         LineJoinMode = Enum.LineJoinMode.Miter,
     }, parent)
-    reg(s, function(o)
-        if kind == "accent" then o.Color = THEME.accent
-        elseif kind == "gold" then o.Color = gold()
-        else o.Color = THEME.stroke end
-    end)
-    return s
+    if kind == "accent" or kind == "gold" then
+        local g = mk("UIGradient", { Enabled = false }, st)
+        reg(st, function(o) paintAccent(o, "Color", g, kind == "gold" and 0.22 or 0) end)
+    else
+        reg(st, function(o) o.Color = THEME.stroke end)
+    end
+    return st
 end
 
+local weighted = {}
 local function weight(lbl, w)
-    pcall(function() lbl.FontFace = Font.new(FONT_FAMILY, w) end)
+    weighted[#weighted + 1] = { lbl = lbl, w = w }
+    pcall(function()
+        local f = Font.fromEnum(FONT)
+        f.Weight = w
+        lbl.FontFace = f
+    end)
 end
 
 local function text(parent, str, size, kind)
@@ -181,7 +225,6 @@ local function textWidth(str, size)
     return TextService:GetTextSize(str, size or TS, FONT, V2(2000, 100)).X
 end
 
--- small rectangle rotated around its centre, used to draw checkmark, chevron and emblem
 local function bar(parent, w, h, cx, cy, rot, kind)
     local f = mk("Frame", {
         Size = OFF(w, h), Position = OFF(cx, cy),
@@ -204,8 +247,6 @@ local function chevron(parent)
 end
 
 local function hasFnEarly(f) return type(f) == "function" end
--- winged sword traced from the Imperium logo, 46 x 35 pixels.
--- 1..3 = dark/mid/light, 4..6 = same shades at half coverage (soft edges)
 local EMBLEM_W, EMBLEM_H = 46, 35
 local EMBLEM = {
     "......................5.......................",
@@ -273,13 +314,16 @@ local function buildEmblem(parent)
             a:Lerp(Color3.new(0, 0, 0), 0.15),
             a:Lerp(Color3.new(1, 1, 1), 0.18),
         }
-        for _, r in ipairs(runs) do r.f.BackgroundColor3 = shades[r.shade] end
+        local b = THEME.gradient and (THEME.accent2 or a) or a
+        for _, r in ipairs(runs) do
+            local base = a:Lerp(b, (r.f.Position.X.Offset + r.f.Size.X.Offset / 2) / EMBLEM_W)
+            local k = r.shade
+            r.f.BackgroundColor3 = k == 1 and base:Lerp(BLACK, 0.42) or (k == 2 and base:Lerp(BLACK, 0.15) or base:Lerp(Color3.new(1, 1, 1), 0.18))
+        end
     end)
     return e
 end
 
--- the clean logo image is downloaded once from the repo and cached in the
--- config folder, then shown with getcustomasset (executors only)
 local LOGO_URL = "https://raw.githubusercontent.com/doomanity/Imperium-Lib/main/assets/logo.png"
 local function loadLogoAsset(folder, url)
     local custom = (hasFnEarly(getcustomasset) and getcustomasset) or (hasFnEarly(getsynasset) and getsynasset)
@@ -315,13 +359,11 @@ local function isMove(i)
     return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch
 end
 
--- InputObject.Position is in the same space as AbsolutePosition (topbar inset removed).
--- UIS:GetMouseLocation() is not, so everything here uses InputObject.Position.
 local function pos(i)
     return V2(i.Position.X, i.Position.Y)
 end
 
-local function makeButton(parent, o)
+local function makeButton(parent, o, fx)
     local b = mk("TextButton", {
         BorderSizePixel = 0, AutoButtonColor = false, Font = FONT, TextSize = TS,
         Text = o.Name or "Button",
@@ -332,19 +374,16 @@ local function makeButton(parent, o)
     b.MouseEnter:Connect(function() st.Color = gold() end)
     b.MouseLeave:Connect(function() st.Color = THEME.stroke end)
     local function tweenBg(c, t)
-        TweenService:Create(b, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = c }):Play()
+        animate(b, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = c }):Play()
     end
     b.MouseButton1Down:Connect(function() tweenBg(THEME.accent:Lerp(THEME.box, 0.72), 0.08) end)
     b.MouseButton1Up:Connect(function() tweenBg(THEME.box, 0.3) end)
     b.MouseLeave:Connect(function() tweenBg(THEME.box, 0.3) end)
     b.MouseButton1Click:Connect(function() fire(o.Callback) end)
+    if fx then fx(b) end
     return b
 end
 
-----------------------------------------------------------------------
--- background effects. each builder gets a layer frame (design pixels,
--- WIN_W x WIN_H) and returns { tint = fn(color), update = fn(dt, t) }
-----------------------------------------------------------------------
 local function dot(parent, size, tr)
     local d = mk("Frame", {
         Size = OFF(size, size), AnchorPoint = V2(0.5, 0.5), BorderSizePixel = 0, BackgroundTransparency = tr or 0,
@@ -355,7 +394,6 @@ end
 
 local EFFECTS = {}
 
--- moving dots joined by lines when close, plus lines to the mouse
 EFFECTS.Net = function(layer, env)
     local N, R, MR = 26, 95, 130
     local nodes, lines = {}, {}
@@ -420,7 +458,6 @@ EFFECTS.Net = function(layer, env)
     }
 end
 
--- faint grid that brightens near the mouse and breathes slowly
 EFFECTS.Grid = function(layer, env)
     local G, lines = 26, {}
     for x = G, WIN_W - 1, G do
@@ -447,7 +484,6 @@ EFFECTS.Grid = function(layer, env)
     }
 end
 
--- glowing sparks drifting upward
 EFFECTS.Embers = function(layer)
     local ps = {}
     local function reset(p, anywhere)
@@ -475,7 +511,6 @@ EFFECTS.Embers = function(layer)
     }
 end
 
--- twinkling stars
 EFFECTS.Stars = function(layer)
     local st = {}
     for i = 1, 50 do
@@ -495,7 +530,6 @@ EFFECTS.Stars = function(layer)
     }
 end
 
--- a soft diagonal shine that sweeps across every few seconds
 EFFECTS.Shine = function(layer)
     local band = mk("Frame", {
         Size = OFF(110, WIN_H * 2), AnchorPoint = V2(0.5, 0.5), Rotation = 20, BorderSizePixel = 0,
@@ -516,7 +550,6 @@ EFFECTS.Shine = function(layer)
     }
 end
 
--- diagonal rain streaks
 EFFECTS.Rain = function(layer)
     local drops = {}
     local function reset(d, anywhere)
@@ -543,7 +576,6 @@ EFFECTS.Rain = function(layer)
     }
 end
 
--- slow falling snow
 EFFECTS.Snow = function(layer)
     local fl = {}
     local function reset(p, anywhere)
@@ -570,7 +602,6 @@ EFFECTS.Snow = function(layer)
     }
 end
 
--- soft drifting colour bands
 EFFECTS.Aurora = function(layer)
     local NK = NumberSequenceKeypoint.new
     local bands = {}
@@ -603,7 +634,6 @@ EFFECTS.Aurora = function(layer)
     }
 end
 
--- falling columns of characters
 EFFECTS.Matrix = function(layer)
     local CH = "01ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     local function rc() local i = math.random(1, #CH); return CH:sub(i, i) end
@@ -639,10 +669,6 @@ EFFECTS.Matrix = function(layer)
     }
 end
 
-----------------------------------------------------------------------
--- storage for configs and appearance. uses the executor file functions
--- when they exist, otherwise keeps data in memory for this session.
-----------------------------------------------------------------------
 local memFiles = {}
 
 local Store = {}
@@ -724,10 +750,47 @@ local function cleanName(n)
     return (n:match("^%s*(.-)%s*$"))
 end
 
-----------------------------------------------------------------------
--- library
-----------------------------------------------------------------------
+local function makeGui(name, order)
+    local g = mk("ScreenGui", {
+        Name = name, ResetOnSpawn = false, IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = order,
+    })
+    pcall(function() g.Parent = gethui() end)
+    if not g.Parent then pcall(function() g.Parent = game:GetService("CoreGui") end) end
+    if not g.Parent then g.Parent = LP:WaitForChild("PlayerGui") end
+    return g
+end
+
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function b64enc(data)
+    return ((data:gsub(".", function(x)
+        local r, byte = "", x:byte()
+        for i = 8, 1, -1 do r = r .. (byte % 2 ^ i - byte % 2 ^ (i - 1) > 0 and "1" or "0") end
+        return r
+    end) .. "0000"):gsub("%d%d%d?%d?%d?%d?", function(x)
+        if #x < 6 then return "" end
+        local c = 0
+        for i = 1, 6 do c = c + (x:sub(i, i) == "1" and 2 ^ (6 - i) or 0) end
+        return B64:sub(c + 1, c + 1)
+    end) .. ({ "", "==", "=" })[#data % 3 + 1])
+end
+local function b64dec(data)
+    data = data:gsub("[^" .. B64 .. "=]", "")
+    return (data:gsub(".", function(x)
+        if x == "=" then return "" end
+        local r, f = "", (B64:find(x, 1, true) - 1)
+        for i = 6, 1, -1 do r = r .. (f % 2 ^ i - f % 2 ^ (i - 1) > 0 and "1" or "0") end
+        return r
+    end):gsub("%d%d%d?%d?%d?%d?%d?%d?", function(x)
+        if #x ~= 8 then return "" end
+        local c = 0
+        for i = 1, 8 do c = c + (x:sub(i, i) == "1" and 2 ^ (8 - i) or 0) end
+        return string.char(c)
+    end))
+end
+
 local UI = {
+    FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
     EffectNames = EFFECT_NAMES, BorderNames = BORDER_NAMES,
@@ -745,6 +808,96 @@ end
 
 function UI.SetMode(m)
     if MODES[m] then THEME.mode = m; ApplyTheme() end
+end
+
+function UI.Loader(o)
+    o = o or {}
+    local g = makeGui("ImperiumLoader", 300)
+    local dim = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK, BackgroundTransparency = 1, BorderSizePixel = 0 }, g)
+    local card = mk("Frame", {
+        AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = OFF(300, 172),
+        BorderSizePixel = 0, BackgroundColor3 = THEME.bg, BackgroundTransparency = 0.03,
+    }, g)
+    local cs = mk("UIScale", { Scale = 0.9 }, card)
+    stroke(card, "gold", 1)
+    local inner = mk("Frame", { Position = OFF(4, 4), Size = U2(1, -8, 1, -8), BackgroundTransparency = 1 }, card)
+    stroke(inner, "gold", 1, 0.55)
+
+    local holder = mk("Frame", {
+        Size = OFF(EMBLEM_W, EMBLEM_H), Position = U2(0.5, 0, 0, 16), AnchorPoint = V2(0.5, 0), BackgroundTransparency = 1,
+    }, card)
+    mk("UIScale", { Scale = 1.3 }, holder)
+    local px = buildEmblem(holder)
+    local img = mk("ImageLabel", {
+        BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Fit,
+        Image = o.Logo or "", Visible = o.Logo ~= nil, ImageColor3 = THEME.accent,
+    }, holder)
+    px.Visible = o.Logo == nil
+    if not o.Logo then
+        task.spawn(function()
+            local id = loadLogoAsset(o.Folder or "Imperium", o.LogoUrl or LOGO_URL)
+            if id and g.Parent then img.Image, img.Visible, px.Visible = id, true, false end
+        end)
+    end
+
+    local t = text(card, o.Title or "Imperium", 17)
+    t.Position, t.Size, t.TextXAlignment = OFF(0, 70), U2(1, 0, 0, 22), Enum.TextXAlignment.Center
+    weight(t, Enum.FontWeight.Medium)
+    local status = text(card, o.Text or "Loading", 12, "sub")
+    status.Position, status.Size, status.TextXAlignment = OFF(0, 96), U2(1, 0, 0, 16), Enum.TextXAlignment.Center
+    local track = mk("Frame", { Position = U2(0.5, 0, 0, 128), AnchorPoint = V2(0.5, 0), Size = OFF(240, 6), BorderSizePixel = 0 }, card)
+    surface(track, "box")
+    stroke(track, "stroke", 1)
+    local fill = mk("Frame", { Size = U2(0, 0, 1, 0), BorderSizePixel = 0 }, track)
+    accentFill(fill)
+    local pct = text(card, "", 11, "sub")
+    pct.Position, pct.Size, pct.TextXAlignment = OFF(0, 140), U2(1, 0, 0, 14), Enum.TextXAlignment.Center
+
+    animate(dim, TweenInfo.new(0.25), { BackgroundTransparency = 0.45 }):Play()
+    animate(cs, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+
+    local progress, done, phase = nil, false, 0
+    local spin = RunService.RenderStepped:Connect(function(dt)
+        if progress ~= nil or done then return end
+        phase = (phase + dt * 0.8) % 1.3
+        local x = phase - 0.3
+        fill.Position = U2(math.max(x, 0), 0, 0, 0)
+        fill.Size = U2(math.clamp(math.min(x + 0.3, 1) - math.max(x, 0), 0, 1), 0, 1, 0)
+    end)
+
+    local loader = {}
+    function loader:Set(textValue, p)
+        if textValue then status.Text = textValue end
+        if p then
+            progress = math.clamp(p, 0, 1)
+            fill.Position = U2(0, 0, 0, 0)
+            animate(fill, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = U2(progress, 0, 1, 0) }):Play()
+            pct.Text = math.floor(progress * 100 + 0.5) .. "%"
+        end
+    end
+    function loader:Await(check, timeout, textValue)
+        if textValue then status.Text = textValue end
+        local start = os.clock()
+        while not done do
+            local ok, r = pcall(check)
+            if ok and r then return true end
+            if timeout and os.clock() - start > timeout then return false end
+            task.wait(0.1)
+        end
+        return false
+    end
+    function loader:Done(textValue)
+        if done then return end
+        loader:Set(textValue, 1)
+        task.wait(0.25)
+        done = true
+        spin:Disconnect()
+        animate(dim, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
+        local tw = animate(cs, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.85 })
+        tw.Completed:Connect(function() g:Destroy() end)
+        tw:Play()
+    end
+    return loader
 end
 
 function UI.newWindow(opts)
@@ -767,7 +920,6 @@ function UI.newWindow(opts)
         return c
     end
 
-    -- press-and-drag helper (mouse and touch)
     local function dragger(hit, onMove, onStart, onEnd)
         local active = false
         hit.InputBegan:Connect(function(i)
@@ -788,17 +940,23 @@ function UI.newWindow(opts)
         end)
     end
 
-    local gui = mk("ScreenGui", {
-        Name = "ImperiumUI", ResetOnSpawn = false, IgnoreGuiInset = true,
-        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100,
-    })
-    pcall(function() gui.Parent = gethui() end)
-    if not gui.Parent then pcall(function() gui.Parent = game:GetService("CoreGui") end) end
-    if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+    local gui = makeGui("ImperiumUI", 100)
+    local lastFont = FONT
+    reg(gui, function(g)
+        if lastFont == FONT then return end
+        lastFont = FONT
+        for _, d in ipairs(g:GetDescendants()) do
+            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then d.Font = FONT end
+        end
+        for _, wl in ipairs(weighted) do
+            pcall(function()
+                local f = Font.fromEnum(FONT)
+                f.Weight = wl.w
+                wl.lbl.FontFace = f
+            end)
+        end
+    end)
 
-    ------------------------------------------------------------------
-    -- frame: outer gold border + thin inner gold border, fixed size
-    ------------------------------------------------------------------
     local root = mk("Frame", {
         Name = "Root", Size = OFF(WIN_W, WIN_H), Visible = true,
         Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = V2(0.5, 0.5), BorderSizePixel = 0,
@@ -810,10 +968,8 @@ function UI.newWindow(opts)
     local innerBorder = mk("Frame", { Position = OFF(4, 4), Size = U2(1, -8, 1, -8), BackgroundTransparency = 1 }, root)
     stroke(innerBorder, "gold", 1, 0.55)
 
-    -- popups (dropdown lists, colour picker) sit above the window
     local overlay = mk("Frame", { Name = "Overlay", Visible = true, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 10 }, gui)
 
-    -- shrink (never grow) to fit small screens, keeping the locked proportions
     local scale = 1
     local popupScales = {}
     local function fit()
@@ -826,9 +982,6 @@ function UI.newWindow(opts)
     connect(gui:GetPropertyChangedSignal("AbsoluteSize"), fit)
     fit()
 
-    ------------------------------------------------------------------
-    -- mouse position inside the window, in design pixels (nil = outside)
-    ------------------------------------------------------------------
     local mouseLocal = nil
     connect(UIS.InputChanged, function(i)
         if isMove(i) then
@@ -840,14 +993,51 @@ function UI.newWindow(opts)
     end)
     local env = { mouse = function() return mouseLocal end }
 
-    ------------------------------------------------------------------
-    -- background effect layer (behind every control)
-    ------------------------------------------------------------------
+    local soundIds = {}
+    for k, v in pairs(SOUNDS) do soundIds[k] = v end
+    for k, v in pairs(opts.Sounds or {}) do soundIds[k] = v end
+    local soundObjs = {}
+    local function playSound(kind)
+        if not THEME.sounds or not soundIds[kind] then return end
+        local snd = soundObjs[kind]
+        if not snd then
+            snd = mk("Sound", { SoundId = soundIds[kind], PlaybackSpeed = kind == "Toggle" and 1.25 or 1 }, gui)
+            soundObjs[kind] = snd
+        end
+        snd.Volume = math.clamp(tonumber(THEME.volume) or 0.5, 0, 1)
+        pcall(function() snd.TimePosition = 0; snd:Play() end)
+    end
+    window.PlaySound = function(_, kind) playSound(kind) end
+
+    local function ripple(obj, p)
+        if THEME.performance or not THEME.ripple then return end
+        local ap, sc = obj.AbsolutePosition, math.max(scale, 0.01)
+        local size = math.max(obj.AbsoluteSize.X, obj.AbsoluteSize.Y) / sc * 2.2
+        local c = mk("Frame", {
+            AnchorPoint = V2(0.5, 0.5), Position = OFF((p.X - ap.X) / sc, (p.Y - ap.Y) / sc), Size = OFF(0, 0),
+            BackgroundColor3 = THEME.accent, BackgroundTransparency = 0.65, BorderSizePixel = 0,
+        }, obj)
+        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, c)
+        local tw = animate(c, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = OFF(size, size), BackgroundTransparency = 1 })
+        tw.Completed:Connect(function() c:Destroy() end)
+        tw:Play()
+    end
+    local function pressFx(obj, kind)
+        obj.ClipsDescendants = true
+        obj.InputBegan:Connect(function(i)
+            if isPress(i) then
+                ripple(obj, pos(i))
+                playSound(kind or "Click")
+            end
+        end)
+    end
+
     local fx = mk("Frame", {
         Name = "FX", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 0,
     }, root)
     local fxLayer, fxObj, fxName = nil, nil, nil
     local function applyEffect()
+        fx.Visible = not THEME.performance
         if fxName ~= THEME.effect then
             if fxLayer then fxLayer:Destroy() end
             fxLayer, fxObj = nil, nil
@@ -863,7 +1053,6 @@ function UI.newWindow(opts)
     end
     reg(fx, applyEffect)
 
-    -- mouse glow: stacked soft circles that follow the pointer
     local spot = mk("Frame", { BackgroundTransparency = 1, ZIndex = 3, Visible = false }, fx)
     local spotRings = {}
     for i, r in ipairs({ 200, 160, 120, 85, 55, 30 }) do
@@ -874,9 +1063,6 @@ function UI.newWindow(opts)
     reg(spot, function() for _, c in ipairs(spotRings) do c.BackgroundColor3 = neonColor() end end)
     local spotX, spotY, spotAlpha = WIN_W / 2, WIN_H / 2, 0
 
-    ------------------------------------------------------------------
-    -- neon border: glow layers + running light
-    ------------------------------------------------------------------
     local glowFrames, glowStrokes, glowBase = {}, {}, {}
     for i = 1, 4 do
         local g = mk("Frame", { Position = OFF(-i, -i), Size = U2(1, i * 2, 1, i * 2), BackgroundTransparency = 1 }, root)
@@ -911,16 +1097,13 @@ function UI.newWindow(opts)
     end
     reg(runner, applyBorder)
 
-    ------------------------------------------------------------------
-    -- one render loop for border, effect and mouse glow
-    ------------------------------------------------------------------
     local clock, angle = 0, 0
     connect(RunService.RenderStepped, function(dt)
         if not root.Visible then return end
         clock = clock + dt
         local st = THEME.border
         local period = math.max(tonumber(THEME.speed) or 4, 0.1)
-        if BORDER_KP[st] then
+        if BORDER_KP[st] and not THEME.performance then
             angle = (angle + dt * 360 / period) % 360
             runGrad.Rotation = angle
         elseif st == "Pulse" then
@@ -929,11 +1112,11 @@ function UI.newWindow(opts)
                 gs.Transparency = glowBase[i] + (1 - glowBase[i]) * (1 - k) * 0.85
             end
         end
-        if fxObj then
+        if fxObj and not THEME.performance then
             local ok, err = pcall(fxObj.update, dt * (tonumber(THEME.effectSpeed) or 1), clock)
             if not ok then warn("[ImperiumUI] effect error: " .. tostring(err)); fxObj = nil end
         end
-        local target = (THEME.mouseGlow and mouseLocal) and 1 or 0
+        local target = (THEME.mouseGlow and mouseLocal and not THEME.performance) and 1 or 0
         spotAlpha = spotAlpha + (target - spotAlpha) * math.min(1, dt * 10)
         if mouseLocal then
             local f = math.min(1, dt * 18)
@@ -947,11 +1130,7 @@ function UI.newWindow(opts)
         end
     end)
 
-    ------------------------------------------------------------------
-    -- header
-    ------------------------------------------------------------------
     local header = mk("Frame", { Size = U2(1, 0, 0, 38), BackgroundTransparency = 1, Active = true }, root)
-    -- emblem button: click to open the built-in UI settings
     local emblemBtn = mk("TextButton", {
         Position = OFF(8, 2), Size = OFF(EMBLEM_W + 4, EMBLEM_H), BackgroundTransparency = 1,
         Text = "", AutoButtonColor = false, BorderSizePixel = 0,
@@ -965,7 +1144,8 @@ function UI.newWindow(opts)
         BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Fit,
         Image = opts.Logo or "", Visible = opts.Logo ~= nil,
     }, emblemHolder)
-    reg(logoImg, function(o) o.ImageColor3 = THEME.accent end)
+    local logoGrad = mk("UIGradient", { Enabled = false }, logoImg)
+    reg(logoImg, function(o) paintAccent(o, "ImageColor3", logoGrad) end)
     pixelEmblem.Visible = opts.Logo == nil
     local function setLogo(id)
         logoImg.Image = id
@@ -978,7 +1158,6 @@ function UI.newWindow(opts)
     title.Size = U2(1, -240, 0, 26)
     weight(title, Enum.FontWeight.Medium)
 
-    -- search box (filters controls in the open tab)
     local searchBox = mk("TextBox", {
         Position = U2(1, -168, 0, 9), Size = OFF(156, 20), BorderSizePixel = 0, Font = FONT, TextSize = 12,
         Text = "", PlaceholderText = "Search...", ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left,
@@ -998,9 +1177,8 @@ function UI.newWindow(opts)
     reg(handle, function(o) o.BackgroundColor3 = THEME.subtext end)
 
     local headLine = mk("Frame", { Position = OFF(11, 37), Size = U2(1, -22, 0, 1), BorderSizePixel = 0 }, root)
-    reg(headLine, function(o) o.BackgroundColor3 = gold() end)
+    accentFill(headLine, 0.22)
 
-    -- tab bar scrolls sideways when the tabs don't fit
     local tabBar = mk("ScrollingFrame", {
         Position = OFF(13, 46), Size = U2(1, -26, 0, 33), BackgroundTransparency = 1, BorderSizePixel = 0,
         ScrollingDirection = Enum.ScrollingDirection.X, CanvasSize = UDim2.new(),
@@ -1010,7 +1188,6 @@ function UI.newWindow(opts)
     }, root)
     reg(tabBar, function(o) o.ScrollBarImageColor3 = THEME.accent end)
     mk("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2), PaddingTop = UDim.new(0, 2) }, tabBar)
-    -- mouse wheel over the tab bar scrolls it sideways
     local overTabs = false
     tabBar.MouseEnter:Connect(function() overTabs = true end)
     tabBar.MouseLeave:Connect(function() overTabs = false end)
@@ -1027,9 +1204,6 @@ function UI.newWindow(opts)
 
     local pages = mk("Frame", { Position = OFF(10, 82), Size = U2(1, -20, 1, -95), BackgroundTransparency = 1 }, root)
 
-    ------------------------------------------------------------------
-    -- popups
-    ------------------------------------------------------------------
     local popup = nil
     function window:ClosePopup()
         if popup then
@@ -1048,7 +1222,6 @@ function UI.newWindow(opts)
         stroke(f, "gold", 1)
         return f
     end
-    -- w, h are design pixels (before scaling)
     local function openPopup(frame, anchor, w, h, alignRight, onClose)
         window:ClosePopup()
         local vp = overlay.AbsoluteSize
@@ -1071,9 +1244,6 @@ function UI.newWindow(opts)
         end
     end)
 
-    ------------------------------------------------------------------
-    -- dragging + toggle key
-    ------------------------------------------------------------------
     local dragFrom, dragPos
     dragger(header, function(p)
         if not dragFrom then return end
@@ -1093,9 +1263,6 @@ function UI.newWindow(opts)
         if toggleKey and not gp and window._listening == 0 and i.KeyCode == toggleKey then window:Toggle() end
     end)
 
-    ------------------------------------------------------------------
-    -- window api
-    ------------------------------------------------------------------
     window.Gui = gui
     window.Root = root
 
@@ -1108,10 +1275,10 @@ function UI.newWindow(opts)
         if want then
             root.Visible, overlay.Visible = true, true
             rootScale.Scale = scale * 0.92
-            TweenService:Create(rootScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = scale }):Play()
+            animate(rootScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = scale }):Play()
         else
             window:ClosePopup()
-            local tw = TweenService:Create(rootScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = scale * 0.92 })
+            local tw = animate(rootScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = scale * 0.92 })
             tw.Completed:Connect(function()
                 if token ~= animToken then return end
                 root.Visible, overlay.Visible = false, false
@@ -1121,6 +1288,10 @@ function UI.newWindow(opts)
         end
     end
     function window:Toggle() window:SetOpen(not open) end
+    function window:_hideNow()
+        open = false
+        root.Visible, overlay.Visible = false, false
+    end
     function window:IsOpen() return open end
     function window:SetTitle(t) title.Text = t end
     function window:SetAccent(c) UI.SetAccent(c) end
@@ -1139,9 +1310,6 @@ function UI.newWindow(opts)
     function window:SetEffectSpeed(x) THEME.effectSpeed = x end
     function window:SetMouseGlow(on) THEME.mouseGlow = on and true or false end
 
-    ------------------------------------------------------------------
-    -- notifications (bottom right, slide in)
-    ------------------------------------------------------------------
     local toasts = mk("Frame", {
         AnchorPoint = V2(1, 1), Position = U2(1, -16, 1, -16), Size = OFF(250, 400), BackgroundTransparency = 1,
     }, gui)
@@ -1155,6 +1323,7 @@ function UI.newWindow(opts)
         if type(o) == "string" then o = { Text = o } end
         o = o or {}
         toastN = toastN + 1
+        playSound("Notify")
         local body = o.Text or ""
         local bodyH = TextService:GetTextSize(body, 12, FONT, V2(222, 1000)).Y
         local h = 10 + 16 + (body ~= "" and (4 + bodyH) or 0) + 10
@@ -1163,7 +1332,7 @@ function UI.newWindow(opts)
         reg(card, function(x) x.BackgroundColor3 = THEME.popup; x.BackgroundTransparency = 0.04 end)
         stroke(card, "gold", 1)
         local side = mk("Frame", { Size = U2(0, 2, 1, -10), Position = OFF(5, 5), BorderSizePixel = 0 }, card)
-        reg(side, function(x) x.BackgroundColor3 = THEME.accent end)
+        accentFill(side)
         local t = text(card, o.Title or "Imperium", 13, "accent")
         t.Position, t.Size = OFF(16, 8), U2(1, -24, 0, 16)
         weight(t, Enum.FontWeight.Medium)
@@ -1171,17 +1340,14 @@ function UI.newWindow(opts)
             local b = text(card, body, 12)
             b.Position, b.Size, b.TextWrapped = OFF(16, 28), U2(1, -26, 0, bodyH), true
         end
-        TweenService:Create(card, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = OFF(0, 0) }):Play()
+        animate(card, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = OFF(0, 0) }):Play()
         task.delay(o.Duration or 3, function()
-            local tw = TweenService:Create(card, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = OFF(270, 0) })
+            local tw = animate(card, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = OFF(270, 0) })
             tw.Completed:Connect(function() slot:Destroy() end)
             tw:Play()
         end)
     end
 
-    ------------------------------------------------------------------
-    -- tooltips: pass Tooltip = "text" to any control
-    ------------------------------------------------------------------
     local tip = mk("Frame", { Visible = false, BorderSizePixel = 0, ZIndex = 40 }, overlay)
     popupScales[#popupScales + 1] = mk("UIScale", { Scale = scale }, tip)
     surface(tip, "popup")
@@ -1226,9 +1392,6 @@ function UI.newWindow(opts)
     end
     function window:AttachTooltip(obj, str) attachTooltip(obj, str) end
 
-    ------------------------------------------------------------------
-    -- search filter
-    ------------------------------------------------------------------
     window.query = ""
     local function applyFilter(t)
         if not t or not t.sections then return end
@@ -1250,9 +1413,6 @@ function UI.newWindow(opts)
         applyFilter(window.current)
     end)
 
-    ------------------------------------------------------------------
-    -- floating widgets: watermark + keybind list (stay visible when the menu is hidden)
-    ------------------------------------------------------------------
     local function floating(position)
         local f = mk("Frame", { Position = position, Size = OFF(0, 24), AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0, Active = true }, gui)
         popupScales[#popupScales + 1] = mk("UIScale", { Scale = scale }, f)
@@ -1273,11 +1433,10 @@ function UI.newWindow(opts)
         }, parent)
     end
 
-    -- watermark
     local wm = floating(OFF(16, 16))
     mk("UIPadding", { PaddingRight = UDim.new(0, 10) }, wm)
     local wmBar = mk("Frame", { Size = U2(0, 2, 1, -8), Position = OFF(4, 4), BorderSizePixel = 0 }, wm)
-    reg(wmBar, function(x) x.BackgroundColor3 = THEME.accent end)
+    accentFill(wmBar)
     local wmText = text(wm, "", 12)
     wmText.Position, wmText.Size, wmText.AutomaticSize = OFF(12, 0), U2(0, 0, 1, 0), Enum.AutomaticSize.X
     reg(wm, function(x) x.Visible = THEME.watermark and true or false end)
@@ -1291,7 +1450,6 @@ function UI.newWindow(opts)
         end
     end)
 
-    -- keybind list
     local kbl = floating(OFF(16, 48))
     kbl.Size, kbl.AutomaticSize = OFF(180, 0), Enum.AutomaticSize.Y
     mk("UIPadding", {
@@ -1302,7 +1460,7 @@ function UI.newWindow(opts)
     kbTitle.Size, kbTitle.LayoutOrder = U2(1, 0, 0, 16), 0
     weight(kbTitle, Enum.FontWeight.Medium)
     local kbLine = mk("Frame", { Size = U2(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = 1 }, kbl)
-    reg(kbLine, function(x) x.BackgroundColor3 = gold() end)
+    accentFill(kbLine, 0.22)
     local kbEntries, kbRows = {}, {}
     local function refreshKeybinds()
         for _, r in ipairs(kbRows) do r:Destroy() end
@@ -1335,9 +1493,139 @@ function UI.newWindow(opts)
     function window:SetWatermark(on) THEME.watermark = on and true or false; ApplyTheme() end
     function window:SetKeybindList(on) THEME.keybindList = on and true or false; ApplyTheme() end
 
-    ------------------------------------------------------------------
-    -- flags: every control with Save ~= false gets a flag so configs can store it
-    ------------------------------------------------------------------
+    function window:Confirm(o)
+        o = o or {}
+        window:ClosePopup()
+        local block = mk("TextButton", {
+            Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK, BackgroundTransparency = 1,
+            Text = "", AutoButtonColor = false, ZIndex = 50,
+        }, overlay)
+        animate(block, TweenInfo.new(0.15), { BackgroundTransparency = 0.55 }):Play()
+        local body = o.Text or ""
+        local bodyH = body ~= "" and TextService:GetTextSize(body, 12, FONT, V2(232, 1000)).Y or 0
+        local h = 12 + 18 + (bodyH > 0 and (6 + bodyH) or 0) + 14 + 21 + 12
+        local ov = overlay.AbsolutePosition
+        local rp, rs = root.AbsolutePosition, root.AbsoluteSize
+        local cx, cy = rp.X + rs.X / 2 - ov.X, rp.Y + rs.Y / 2 - ov.Y
+        local card = mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = OFF(cx, cy), Size = OFF(260, h), BorderSizePixel = 0 }, block)
+        local cs = mk("UIScale", { Scale = scale * 0.9 }, card)
+        animate(cs, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = scale }):Play()
+        reg(card, function(x) x.BackgroundColor3 = THEME.popup; x.BackgroundTransparency = 0.02 end)
+        stroke(card, "gold", 1)
+        local t = text(card, o.Title or "Are you sure?", 14, "accent")
+        t.Position, t.Size = OFF(14, 12), U2(1, -28, 0, 18)
+        weight(t, Enum.FontWeight.Medium)
+        if bodyH > 0 then
+            local b = text(card, body, 12)
+            b.Position, b.Size, b.TextWrapped = OFF(14, 36), OFF(232, bodyH), true
+        end
+        local done = false
+        local function close(result)
+            if done then return end
+            done = true
+            block:Destroy()
+            fire(o.Callback, result)
+        end
+        local no = makeButton(card, { Name = o.CancelText or "Cancel", Callback = function() close(false) end }, pressFx)
+        no.Position, no.Size = OFF(14, h - 33), OFF(112, 21)
+        local yes = makeButton(card, { Name = o.ConfirmText or "Confirm", Callback = function() close(true) end }, pressFx)
+        yes.Position, yes.Size = OFF(134, h - 33), OFF(112, 21)
+        reg(yes, function(x) x.TextColor3 = THEME.accent end)
+        block.MouseButton1Click:Connect(function() close(false) end)
+    end
+
+    local console = mk("Frame", {
+        Position = U2(1, -396, 1, -300), Size = OFF(380, 220), BorderSizePixel = 0, Active = true,
+    }, gui)
+    popupScales[#popupScales + 1] = mk("UIScale", { Scale = scale }, console)
+    reg(console, function(x)
+        x.BackgroundColor3 = THEME.popup
+        x.BackgroundTransparency = 0.04
+        x.Visible = THEME.console and true or false
+    end)
+    stroke(console, "gold", 1)
+    local conBar = mk("Frame", { Size = U2(1, 0, 0, 24), BackgroundTransparency = 1, Active = true }, console)
+    local conTitle = text(conBar, "Output", 13, "accent")
+    conTitle.Position, conTitle.Size = OFF(10, 0), U2(1, -150, 1, 0)
+    weight(conTitle, Enum.FontWeight.Medium)
+    local conLine = mk("Frame", { Position = OFF(8, 24), Size = U2(1, -16, 0, 1), BorderSizePixel = 0 }, console)
+    accentFill(conLine, 0.22)
+    local conList = mk("ScrollingFrame", {
+        Position = OFF(8, 30), Size = U2(1, -16, 1, -38), BackgroundTransparency = 1, BorderSizePixel = 0,
+        ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+    }, console)
+    reg(conList, function(x) x.ScrollBarImageColor3 = THEME.accent end)
+    mk("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, conList)
+    local conDF, conDP
+    dragger(conBar, function(p)
+        if not conDF then return end
+        local d = p - conDF
+        console.Position = U2(conDP.X.Scale, conDP.X.Offset + d.X, conDP.Y.Scale, conDP.Y.Offset + d.Y)
+    end, function(p) conDF, conDP = p, console.Position end, function() conDF = nil end)
+
+    local LOG_COLORS = {
+        info = function() return THEME.text end,
+        success = function() return Color3.fromRGB(110, 220, 140) end,
+        warn = function() return Color3.fromRGB(255, 200, 80) end,
+        error = function() return Color3.fromRGB(255, 95, 95) end,
+    }
+    local logLines, logN = {}, 0
+    function window:Log(msg, kind)
+        kind = LOG_COLORS[kind] and kind or "info"
+        logN = logN + 1
+        local line = string.format("[%s] %s", os.date("%H:%M:%S"), tostring(msg))
+        local l = mk("TextLabel", {
+            BackgroundTransparency = 1, Size = U2(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            Font = FONT, TextSize = 12, Text = line, TextWrapped = true, TextColor3 = LOG_COLORS[kind](),
+            TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = logN,
+        }, conList)
+        logLines[#logLines + 1] = { label = l, text = line }
+        if #logLines > 200 then
+            logLines[1].label:Destroy()
+            table.remove(logLines, 1)
+        end
+        task.defer(function() conList.CanvasPosition = V2(0, conList.AbsoluteCanvasSize.Y) end)
+    end
+    function window:Warn(msg) window:Log(msg, "warn") end
+    function window:Error(msg) window:Log(msg, "error") end
+    function window:Success(msg) window:Log(msg, "success") end
+    function window:ClearLog()
+        for _, ln in ipairs(logLines) do ln.label:Destroy() end
+        logLines = {}
+    end
+    function window:SetConsole(on) THEME.console = on and true or false; ApplyTheme() end
+    errorSinks[#errorSinks + 1] = function(m) window:Log(m, "error") end
+
+    local function conButton(name, x, cb)
+        local b = makeButton(conBar, { Name = name, Callback = cb }, pressFx)
+        b.Position, b.Size, b.TextSize = U2(1, x, 0, 3), OFF(44, 18), 12
+        return b
+    end
+    conButton("Clear", -150, function() window:ClearLog() end)
+    conButton("Copy", -102, function()
+        local all = {}
+        for _, ln in ipairs(logLines) do all[#all + 1] = ln.text end
+        if hasFn(setclipboard) then
+            pcall(setclipboard, table.concat(all, "\n"))
+            window:Notify({ Title = "Output", Text = "Copied " .. #all .. " lines" })
+        else
+            window:Notify({ Title = "Output", Text = "Clipboard is not available here" })
+        end
+    end)
+    conButton("Hide", -54, function() window:SetConsole(false) end)
+
+    pcall(function()
+        connect(LogService.MessageOut, function(msg, mtype)
+            if not THEME.captureOutput then return end
+            if tostring(msg):find("[ImperiumUI]", 1, true) then return end
+            local kind = "info"
+            if mtype == Enum.MessageType.MessageWarning then kind = "warn"
+            elseif mtype == Enum.MessageType.MessageError then kind = "error" end
+            window:Log(msg, kind)
+        end)
+    end)
+
     window.Flags = {}
     local flagCount = {}
     local function register(o, base, api, get, set)
@@ -1374,6 +1662,20 @@ function UI.newWindow(opts)
         name = cleanName(name)
         local data = decode(store:read("configs/" .. name .. ".json"))
         if not data then return false, "config not found" end
+        window:ApplyConfigData(data)
+        return true
+    end
+    function window:GetConfigData()
+        local cur = window.current
+        if cur and cur.Internal then cur = window._lastTab end
+        local data = { version = 1, tab = cur and cur.Name or nil, flags = {} }
+        for flag, e in pairs(window.Flags) do
+            local ok, v = pcall(e.get)
+            if ok and v ~= nil then data.flags[flag] = v end
+        end
+        return data
+    end
+    function window:ApplyConfigData(data)
         for flag, v in pairs(data.flags or {}) do
             local e = window.Flags[flag]
             if e then pcall(e.set, v) end
@@ -1381,7 +1683,28 @@ function UI.newWindow(opts)
         if data.tab then
             for _, t in ipairs(window.tabs) do if t.Name == data.tab then t.Select() end end
         end
-        return true
+    end
+    function window:ExportConfig()
+        local json = encode(window:GetConfigData())
+        return json and ("IMPC1:" .. b64enc(json)) or nil
+    end
+    function window:ExportTheme()
+        local json = encode(window:GetAppearance())
+        return json and ("IMPT1:" .. b64enc(json)) or nil
+    end
+    function window:ImportCode(code)
+        code = tostring(code or ""):gsub("%s", "")
+        local kind, payload = code:match("^(IMP[CT])1:(.+)$")
+        if not kind then return false, "not an Imperium code" end
+        local ok, raw = pcall(b64dec, payload)
+        local data = ok and decode(raw)
+        if not data then return false, "code is broken" end
+        if kind == "IMPC" then
+            window:ApplyConfigData(data)
+            return true, "config"
+        end
+        window:ApplyAppearance(data)
+        return true, "theme"
     end
     function window:DeleteConfig(name)
         name = cleanName(name)
@@ -1398,16 +1721,12 @@ function UI.newWindow(opts)
         local n = store:read("autoload.txt")
         return n and cleanName(n) or nil
     end
-    -- call this after all your tabs and controls exist
     function window:LoadAutoloadConfig()
         local n = window:GetAutoload()
         if n and n ~= "" then return window:LoadConfig(n) end
         return false
     end
 
-    ------------------------------------------------------------------
-    -- appearance
-    ------------------------------------------------------------------
     local syncers = {}
     local function syncAppearance() for _, f in ipairs(syncers) do pcall(f) end end
     local defaultAppearance = snapshotAppearance()
@@ -1435,6 +1754,11 @@ function UI.newWindow(opts)
         if tonumber(t.opacity) then THEME.opacity = math.clamp(tonumber(t.opacity), 0.2, 1) end
         if t.watermark ~= nil then THEME.watermark = t.watermark and true or false end
         if t.keybindList ~= nil then THEME.keybindList = t.keybindList and true or false end
+        if type(t.font) == "string" and table.find(FONT_NAMES, t.font) then THEME.font = t.font end
+        for _, key in ipairs({ "gradient", "sounds", "ripple", "performance", "console", "captureOutput" }) do
+            if t[key] ~= nil then THEME[key] = t[key] and true or false end
+        end
+        if tonumber(t.volume) then THEME.volume = math.clamp(tonumber(t.volume), 0, 1) end
         if t.menuKey ~= nil then
             local k = false
             if type(t.menuKey) == "string" then pcall(function() k = Enum.KeyCode[t.menuKey] end) end
@@ -1470,9 +1794,6 @@ function UI.newWindow(opts)
         gui:Destroy()
     end
 
-    ------------------------------------------------------------------
-    -- tabs
-    ------------------------------------------------------------------
     function window:AddTab(to)
         to = to or {}
         local name = to.Name or "Tab"
@@ -1485,6 +1806,8 @@ function UI.newWindow(opts)
         local st = mk("UIStroke", {
             ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter,
         }, btn)
+        local tabGrad = mk("UIGradient", { Enabled = false }, st)
+        pressFx(btn)
 
         local page = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, pages)
         local tab = { Name = name, Button = btn, Page = page, sections = {} }
@@ -1495,7 +1818,13 @@ function UI.newWindow(opts)
             btn.TextColor3 = THEME.text
             btn.BackgroundColor3 = active and THEME.accent:Lerp(Color3.new(0, 0, 0), 0.78) or THEME.box
             btn.BackgroundTransparency = active and alpha("tab") or alpha("box")
-            st.Color = active and THEME.accent or (hover and gold() or THEME.stroke)
+            if active then
+                paintAccent(st, "Color", tabGrad)
+            else
+                tabGrad.Enabled = false
+                st.Color = hover and gold() or THEME.stroke
+            end
+            if not to.Width then btn.Size = OFF(math.max(70, textWidth(name) + 30), 23) end
             st.Thickness = active and 2 or 1
         end
         tab.Paint = paint
@@ -1510,15 +1839,13 @@ function UI.newWindow(opts)
             if prev and prev ~= tab then
                 prev.Page.Visible = false
                 prev.Paint()
-                -- slide the new page in from the side of the tab you came from
                 local dir = (table.find(window.tabs, tab) or 0) > (table.find(window.tabs, prev) or 0) and 1 or -1
                 page.Position = OFF(12 * dir, 0)
-                TweenService:Create(page, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = OFF(0, 0) }):Play()
+                animate(page, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = OFF(0, 0) }):Play()
             end
             page.Visible = true
             applyFilter(tab)
             if window._paintEmblem then window._paintEmblem(false) end
-            -- keep the selected tab fully visible in the tab bar
             local bx = btn.AbsolutePosition.X - tabBar.AbsolutePosition.X + tabBar.CanvasPosition.X
             local viewW = tabBar.AbsoluteWindowSize.X
             local cx = tabBar.CanvasPosition.X
@@ -1552,9 +1879,6 @@ function UI.newWindow(opts)
         end
         local columns = { Left = makeColumn("Left"), Right = makeColumn("Right") }
 
-        ----------------------------------------------------------------
-        -- sections
-        ----------------------------------------------------------------
         function tab:AddSection(so)
             so = so or {}
             local col = columns[so.Side == "Right" and "Right" or "Left"]
@@ -1567,11 +1891,10 @@ function UI.newWindow(opts)
             }, scroll)
             mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, sec)
 
-            -- header: "— Title ——————"
             local sname = so.Name or "Section"
             local head = mk("Frame", { Size = U2(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = 0 }, sec)
             local dash = mk("Frame", { Size = OFF(11, 1), Position = U2(0, 6, 0.5, 0), BorderSizePixel = 0 }, head)
-            reg(dash, function(o) o.BackgroundColor3 = gold() end)
+            accentFill(dash, 0.22)
             local tw = textWidth(sname, 14)
             local hl = text(head, sname, 14)
             hl.Position = OFF(23, 0)
@@ -1579,9 +1902,14 @@ function UI.newWindow(opts)
             weight(hl, Enum.FontWeight.Medium)
             local x0 = 23 + tw + 10
             local hline = mk("Frame", { Position = U2(0, x0, 0.5, 0), Size = U2(1, -x0 - 11, 0, 1), BorderSizePixel = 0 }, head)
-            reg(hline, function(o) o.BackgroundColor3 = gold() end)
+            accentFill(hline, 0.22)
+            reg(head, function()
+                local w = textWidth(sname, 14)
+                hl.Size = OFF(w + 4, 20)
+                local nx = 23 + w + 10
+                hline.Position, hline.Size = U2(0, nx, 0.5, 0), U2(1, -nx - 11, 0, 1)
+            end)
 
-            -- body holds the controls, indented like the mockup
             local body = mk("Frame", {
                 Size = U2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1, LayoutOrder = 1,
@@ -1593,7 +1921,7 @@ function UI.newWindow(opts)
             local secObj = { frame = sec, name = string.lower(sname), items = {}, dividers = {} }
             tab.sections[#tab.sections + 1] = secObj
             local n = 0
-            local lastDivider = true -- no divider above the first control
+            local lastDivider = true
 
             local function nextOrder() n = n + 1; return n end
             local function row(h, name, o)
@@ -1622,9 +1950,6 @@ function UI.newWindow(opts)
 
             function section:AddDivider() addDivider() end
 
-            ------------------------------------------------------------
-            -- toggle (checkbox)
-            ------------------------------------------------------------
             function section:AddToggle(o)
                 o = o or {}
                 local r = row(16, o.Name, o)
@@ -1637,26 +1962,27 @@ function UI.newWindow(opts)
                 lbl.Position = OFF(28, 0)
                 lbl.Size = U2(1, -28, 1, 0)
                 local click = mk("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "" }, r)
+                pressFx(click, "Toggle")
 
                 local state = o.Default and true or false
                 local checkScale = mk("UIScale", { Scale = state and 1 or 0 }, check)
                 local animTok = 0
-                local function paint(animate)
+                local function paint(anim)
                     local col = state and THEME.accent:Lerp(Color3.new(0, 0, 0), 0.7) or THEME.box
                     local tr = state and alpha("check") or alpha("box")
-                    if not animate then
+                    if not anim then
                         box.BackgroundColor3, box.BackgroundTransparency = col, tr
                         check.Visible, checkScale.Scale = state, state and 1 or 0
                         return
                     end
-                    TweenService:Create(box, TweenInfo.new(0.15), { BackgroundColor3 = col, BackgroundTransparency = tr }):Play()
+                    animate(box, TweenInfo.new(0.15), { BackgroundColor3 = col, BackgroundTransparency = tr }):Play()
                     animTok = animTok + 1
                     local tk = animTok
                     if state then
                         check.Visible, checkScale.Scale = true, 0.3
-                        TweenService:Create(checkScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+                        animate(checkScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
                     else
-                        local tw = TweenService:Create(checkScale, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0 })
+                        local tw = animate(checkScale, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0 })
                         tw.Completed:Connect(function() if tk == animTok then check.Visible = false end end)
                         tw:Play()
                     end
@@ -1680,9 +2006,6 @@ function UI.newWindow(opts)
                 return api
             end
 
-            ------------------------------------------------------------
-            -- keybind
-            ------------------------------------------------------------
             function section:AddKeybind(o)
                 o = o or {}
                 maybeDivider(o)
@@ -1699,7 +2022,7 @@ function UI.newWindow(opts)
 
                 local key = o.Default
                 local listening = false
-                local mode = o.Mode or "Press" -- Press, Toggle, Hold
+                local mode = o.Mode or "Press"
                 local active = false
                 kbEntries[#kbEntries + 1] = {
                     name = o.Name or "Keybind",
@@ -1778,9 +2101,6 @@ function UI.newWindow(opts)
                 return api
             end
 
-            ------------------------------------------------------------
-            -- slider
-            ------------------------------------------------------------
             function section:AddSlider(o)
                 o = o or {}
                 maybeDivider(o)
@@ -1796,13 +2116,12 @@ function UI.newWindow(opts)
                 local tst = stroke(track, "stroke", 1)
                 local holder = mk("Frame", { Position = OFF(2, 2), Size = U2(1, -4, 1, -4), BackgroundTransparency = 1 }, track)
                 local fill = mk("Frame", { Size = U2(0, 0, 1, 0), BorderSizePixel = 0 }, holder)
-                reg(fill, function(x) x.BackgroundColor3 = THEME.accent end)
+                accentFill(fill)
                 local valLbl = text(r, "", TS)
                 valLbl.Position = U2(1, -30, 0, 18)
                 valLbl.Size = OFF(24, 16)
                 valLbl.TextXAlignment = Enum.TextXAlignment.Right
 
-                -- invisible hit area, taller than the track so it is easy to grab
                 local hit = mk("TextButton", {
                     Position = OFF(0, 14), Size = U2(1, -32, 0, 24),
                     BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
@@ -1816,7 +2135,7 @@ function UI.newWindow(opts)
                 end
                 local function paint()
                     local t = (value - min) / math.max(max - min, 1e-9)
-                    TweenService:Create(fill, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = U2(t, 0, 1, 0) }):Play()
+                    animate(fill, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = U2(t, 0, 1, 0) }):Play()
                     valLbl.Text = string.format("%." .. decimals .. "f", value) .. (o.Suffix or "")
                 end
                 paint()
@@ -1848,12 +2167,10 @@ function UI.newWindow(opts)
                 return api
             end
 
-            ------------------------------------------------------------
-            -- dropdown
-            ------------------------------------------------------------
             function section:AddDropdown(o)
                 o = o or {}
                 maybeDivider(o)
+                local multi = o.Multi and true or false
                 local hasLabel = o.Name ~= nil
                 local r = row(hasLabel and 38 or 20, o.Name or o.Placeholder, o)
                 if hasLabel then label(r, o.Name) end
@@ -1870,7 +2187,12 @@ function UI.newWindow(opts)
 
                 local values = o.Values or {}
                 local current = o.Default
-                if current == nil then current = values[1] end
+                local chosen = {}
+                if multi then
+                    for _, v in ipairs(type(o.Default) == "table" and o.Default or {}) do chosen[v] = true end
+                elseif current == nil then
+                    current = values[1]
+                end
 
                 local ITEM = 20
                 local menu = newPopup()
@@ -1886,10 +2208,20 @@ function UI.newWindow(opts)
                 }, list)
                 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, list)
 
+                local function selectedList()
+                    local out = {}
+                    for _, v in ipairs(values) do if chosen[v] then out[#out + 1] = v end end
+                    return out
+                end
+                local function isSel(v)
+                    if multi then return chosen[v] == true end
+                    return v == current
+                end
+
                 local items = {}
                 local function paintItems()
                     for _, it in ipairs(items) do
-                        local sel = it.value == current
+                        local sel = isSel(it.value)
                         it.btn.TextColor3 = sel and THEME.accent or THEME.text
                         it.btn.BackgroundColor3 = THEME.accent
                         it.btn.BackgroundTransparency = it.hover and 0.82 or (sel and 0.92 or 1)
@@ -1898,11 +2230,27 @@ function UI.newWindow(opts)
                 end
                 reg(menu, function() paintItems() end)
 
+                local function refreshText()
+                    if multi then
+                        local sel = selectedList()
+                        local parts = {}
+                        for _, v in ipairs(sel) do parts[#parts + 1] = tostring(v) end
+                        box.Text = #parts > 0 and table.concat(parts, ", ") or (o.Placeholder or "None")
+                    else
+                        box.Text = current ~= nil and tostring(current) or (o.Placeholder or "")
+                    end
+                end
+
                 local function setCurrent(v, silent)
-                    current = v
-                    box.Text = current ~= nil and tostring(current) or (o.Placeholder or "")
+                    if multi then
+                        chosen = {}
+                        for _, x in ipairs(type(v) == "table" and v or {}) do chosen[x] = true end
+                    else
+                        current = v
+                    end
+                    refreshText()
                     paintItems()
-                    if not silent then fire(o.Callback, current) end
+                    if not silent then fire(o.Callback, multi and selectedList() or current) end
                 end
 
                 local function rebuild()
@@ -1917,53 +2265,80 @@ function UI.newWindow(opts)
                         }, list)
                         mk("UIPadding", { PaddingLeft = UDim.new(0, 10) }, b)
                         local mark = mk("Frame", { Size = U2(0, 2, 1, -6), Position = U2(0, -8, 0, 3), BorderSizePixel = 0 }, b)
-                        reg(mark, function(x) x.BackgroundColor3 = THEME.accent end)
+                        accentFill(mark)
                         local it = { btn = b, value = v, mark = mark, hover = false }
                         b.MouseEnter:Connect(function() it.hover = true; paintItems() end)
                         b.MouseLeave:Connect(function() it.hover = false; paintItems() end)
                         b.MouseButton1Click:Connect(function()
-                            window:ClosePopup()
-                            setCurrent(v)
+                            playSound("Click")
+                            if multi then
+                                chosen[v] = not chosen[v] or nil
+                                refreshText()
+                                paintItems()
+                                fire(o.Callback, selectedList())
+                            else
+                                window:ClosePopup()
+                                setCurrent(v)
+                            end
                         end)
                         items[#items + 1] = it
                     end
                     paintItems()
                 end
                 rebuild()
-                setCurrent(current, true)
+                setCurrent(multi and selectedList() or current, true)
 
                 local function onClose()
-                    TweenService:Create(chev, TweenInfo.new(0.15), { Rotation = 0 }):Play()
+                    animate(chev, TweenInfo.new(0.15), { Rotation = 0 }):Play()
                     bst.Color = THEME.stroke
                 end
                 box.MouseButton1Click:Connect(function()
                     if isOpen(menu) then
                         window:ClosePopup()
                     else
+                        playSound("Click")
                         local w = box.AbsoluteSize.X / scale
                         local h = math.max(1, math.min(#values, 6)) * ITEM + 4
                         openPopup(menu, box, w, h, false, onClose)
                         menu.Size = OFF(w, 0)
-                        TweenService:Create(menu, TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = OFF(w, h) }):Play()
-                        TweenService:Create(chev, TweenInfo.new(0.15), { Rotation = 180 }):Play()
+                        animate(menu, TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = OFF(w, h) }):Play()
+                        animate(chev, TweenInfo.new(0.15), { Rotation = 180 }):Play()
                         bst.Color = THEME.accent
                     end
                 end)
 
                 local api = {}
-                function api:Get() return current end
+                function api:Get() return multi and selectedList() or current end
                 function api:Set(v, silent) setCurrent(v, silent) end
                 function api:SetValues(newValues, keep)
                     values = newValues or {}
                     if isOpen(menu) then window:ClosePopup() end
                     rebuild()
+                    if multi then
+                        local still = {}
+                        for _, v in ipairs(values) do if chosen[v] then still[v] = true end end
+                        chosen = keep and still or {}
+                        refreshText()
+                        paintItems()
+                        return
+                    end
                     local found = false
                     for _, v in ipairs(values) do if v == current then found = true end end
                     if keep and found then paintItems() else setCurrent(values[1], true) end
                 end
                 register(o, tab.Name .. "/" .. sname .. "/" .. (o.Name or "Dropdown"), api,
-                    function() return current end,
+                    function() return multi and selectedList() or current end,
                     function(v)
+                        if multi then
+                            local pick = {}
+                            for _, want in ipairs(type(v) == "table" and v or {}) do
+                                for _, x in ipairs(values) do
+                                    if x == want or tostring(x) == tostring(want) then pick[#pick + 1] = x end
+                                end
+                            end
+                            setCurrent(pick)
+                            return
+                        end
                         for _, x in ipairs(values) do
                             if x == v or tostring(x) == tostring(v) then setCurrent(x); return end
                         end
@@ -1971,9 +2346,6 @@ function UI.newWindow(opts)
                 return api
             end
 
-            ------------------------------------------------------------
-            -- textbox
-            ------------------------------------------------------------
             function section:AddTextbox(o)
                 o = o or {}
                 local hasLabel = o.Name ~= nil and o.Placeholder ~= nil
@@ -2006,18 +2378,14 @@ function UI.newWindow(opts)
                 return api
             end
 
-            ------------------------------------------------------------
-            -- buttons
-            ------------------------------------------------------------
             function section:AddButton(o)
                 o = o or {}
                 local r = row(21, o.Name, o)
-                local b = makeButton(r, o)
+                local b = makeButton(r, o, pressFx)
                 b.Size = UDim2.fromScale(1, 1)
                 return b
             end
 
-            -- AddButtonRow({ {Name="Load", Callback=f}, {Name="Save", Callback=f} })
             function section:AddButtonRow(list)
                 local names = {}
                 for _, o in ipairs(list) do names[#names + 1] = o.Name or "" end
@@ -2029,7 +2397,7 @@ function UI.newWindow(opts)
                 local count = #list
                 local out = {}
                 for i, o in ipairs(list) do
-                    local b = makeButton(r, o)
+                    local b = makeButton(r, o, pressFx)
                     b.LayoutOrder = i
                     b.Size = U2(1 / count, -(6 * (count - 1)) / count, 1, 0)
                     attachTooltip(b, o.Tooltip)
@@ -2038,9 +2406,130 @@ function UI.newWindow(opts)
                 return out
             end
 
-            ------------------------------------------------------------
-            -- label
-            ------------------------------------------------------------
+            function section:AddParagraph(o)
+                o = o or {}
+                lastDivider = false
+                local holder = mk("Frame", {
+                    Size = U2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                    BackgroundTransparency = 1, LayoutOrder = nextOrder(),
+                }, body)
+                mk("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+                local t = text(holder, o.Title or "", TS, "accent")
+                t.Size, t.LayoutOrder = U2(1, 0, 0, 15), 1
+                local b = text(holder, o.Text or "", 12, "sub")
+                b.Size, b.AutomaticSize, b.TextWrapped, b.LayoutOrder = U2(1, 0, 0, 0), Enum.AutomaticSize.Y, true, 2
+                local item = { row = holder, name = string.lower((o.Title or "") .. " " .. (o.Text or "")) }
+                secObj.items[#secObj.items + 1] = item
+                local api = {}
+                function api:Set(title2, text2)
+                    if title2 then t.Text = title2 end
+                    if text2 then b.Text = text2 end
+                end
+                return api
+            end
+
+            function section:AddCharacterView(o)
+                o = o or {}
+                local h = o.Height or 220
+                local r = row(h, o.Name or "Character", o)
+                local vp = mk("ViewportFrame", {
+                    Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Active = true,
+                    Ambient = Color3.fromRGB(170, 170, 170), LightColor = Color3.fromRGB(255, 255, 255),
+                    LightDirection = Vector3.new(-1, -1, -1),
+                }, r)
+                surface(vp, "box")
+                stroke(vp, "stroke", 1)
+                local cam = Instance.new("Camera")
+                cam.FieldOfView = 40
+                cam.Parent = vp
+                vp.CurrentCamera = cam
+                local hint = text(vp, "drag to rotate, scroll to zoom", 11, "sub")
+                hint.Position, hint.Size, hint.TextXAlignment = U2(0, 0, 1, -18), U2(1, -8, 0, 16), Enum.TextXAlignment.Right
+                local empty = text(vp, "No character", 12, "sub")
+                empty.Size, empty.TextXAlignment, empty.Visible = UDim2.fromScale(1, 1), Enum.TextXAlignment.Center, false
+
+                local model, center, radius = nil, Vector3.new(), 3
+                local yaw, pitch, zoom = math.pi, 0.12, 1
+                local function place()
+                    if not model then return end
+                    local dist = radius / math.tan(math.rad(cam.FieldOfView / 2)) * zoom
+                    local dir = Vector3.new(math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch))
+                    cam.CFrame = CFrame.lookAt(center + dir * dist, center)
+                end
+                local function load()
+                    if model then model:Destroy(); model = nil end
+                    local who = o.Player or LP
+                    local char = who and who.Character
+                    empty.Visible = char == nil
+                    if not char then return end
+                    local old = char.Archivable
+                    char.Archivable = true
+                    local ok, clone = pcall(function() return char:Clone() end)
+                    char.Archivable = old
+                    if not ok or not clone then empty.Visible = true; return end
+                    for _, d in ipairs(clone:GetDescendants()) do
+                        if d:IsA("LuaSourceContainer") or d:IsA("Sound") or d:IsA("ParticleEmitter") then
+                            d:Destroy()
+                        elseif d:IsA("BasePart") then
+                            d.Anchored, d.CanCollide = true, false
+                        end
+                    end
+                    local hum = clone:FindFirstChildOfClass("Humanoid")
+                    if hum then pcall(function() hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end) end
+                    clone:PivotTo(CFrame.new())
+                    clone.Parent = vp
+                    model = clone
+                    local cf, size = clone:GetBoundingBox()
+                    center = cf.Position
+                    radius = math.max(size.Y, size.X) * 0.6
+                    place()
+                end
+
+                local dragX, dragY, startYaw, startPitch
+                dragger(vp, function(p)
+                    if not dragX then return end
+                    yaw = startYaw - (p.X - dragX) * 0.012
+                    pitch = math.clamp(startPitch + (p.Y - dragY) * 0.008, -0.6, 0.9)
+                    place()
+                end, function(p)
+                    dragX, dragY, startYaw, startPitch = p.X, p.Y, yaw, pitch
+                    scroll.ScrollingEnabled = false
+                end, function()
+                    dragX = nil
+                    scroll.ScrollingEnabled = true
+                end)
+                local over = false
+                vp.MouseEnter:Connect(function() over = true; scroll.ScrollingEnabled = false end)
+                vp.MouseLeave:Connect(function() over = false; scroll.ScrollingEnabled = true end)
+                connect(UIS.InputChanged, function(i)
+                    if over and i.UserInputType == Enum.UserInputType.MouseWheel then
+                        zoom = math.clamp(zoom - i.Position.Z * 0.1, 0.5, 2.5)
+                        place()
+                    end
+                end)
+                if o.Spin then
+                    connect(RunService.RenderStepped, function(dt)
+                        if model and not dragX and root.Visible and vp.Visible then
+                            yaw = yaw + dt * 0.6
+                            place()
+                        end
+                    end)
+                end
+                local who = o.Player or LP
+                if who then
+                    connect(who.CharacterAdded, function()
+                        task.wait(1)
+                        load()
+                    end)
+                end
+                task.defer(load)
+
+                local api = {}
+                function api:Refresh() load() end
+                function api:GetModel() return model end
+                return api
+            end
+
             function section:AddLabel(o)
                 o = o or {}
                 lastDivider = false
@@ -2056,9 +2545,6 @@ function UI.newWindow(opts)
                 return api
             end
 
-            ------------------------------------------------------------
-            -- colour picker: saturation/value square, hue bar, R G B inputs
-            ------------------------------------------------------------
             function section:AddColorPicker(o)
                 o = o or {}
                 local r = row(18, o.Name, o)
@@ -2131,7 +2617,7 @@ function UI.newWindow(opts)
                     end
                     local c = Color3.fromRGB(rgb[1], rgb[2], rgb[3])
                     local nh, ns, nv = c:ToHSV()
-                    if ns > 0 and nv > 0 then h = nh end -- keep hue for greys and black
+                    if ns > 0 and nv > 0 then h = nh end
                     s, v = ns, nv
                     refresh(c)
                     fire(o.Callback, color)
@@ -2180,7 +2666,7 @@ function UI.newWindow(opts)
                     else
                         openPopup(pop, sw, W, H, true)
                         pop.Size = OFF(W, 0)
-                        TweenService:Create(pop, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = OFF(W, H) }):Play()
+                        animate(pop, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = OFF(W, H) }):Play()
                     end
                 end)
 
@@ -2208,9 +2694,6 @@ function UI.newWindow(opts)
         return tab
     end
 
-    ------------------------------------------------------------------
-    -- ready-made Config section (matches the mockup)
-    ------------------------------------------------------------------
     function window:AddConfigSection(tab, side)
         local sec = tab:AddSection({ Name = "Config", Side = side or "Right" })
         local nameBox = sec:AddTextbox({ Placeholder = "Config Name", Save = false })
@@ -2251,9 +2734,16 @@ function UI.newWindow(opts)
             end },
             { Name = "Delete", Callback = function()
                 local n = selected()
-                local ok, err = window:DeleteConfig(n)
-                if ok then refresh() end
-                window:Notify({ Title = "Config", Text = ok and ("Deleted " .. n) or err })
+                if n == "" then return end
+                window:Confirm({
+                    Title = "Delete config", Text = "Delete \"" .. n .. "\"? This can't be undone.", ConfirmText = "Delete",
+                    Callback = function(yes)
+                        if not yes then return end
+                        local ok, err = window:DeleteConfig(n)
+                        if ok then refresh() end
+                        window:Notify({ Title = "Config", Text = ok and ("Deleted " .. n) or err })
+                    end,
+                })
             end },
         })
         sec:AddDivider()
@@ -2265,13 +2755,29 @@ function UI.newWindow(opts)
             window:Notify({ Title = "Config", Text = n .. " will load on start" })
         end })
         autoLbl = sec:AddLabel({ Text = "" })
+        sec:AddDivider()
+        local codeBox = sec:AddTextbox({ Placeholder = "Share code", Save = false })
+        local function share(code, what)
+            if not code then return end
+            if hasFn(setclipboard) and pcall(setclipboard, code) then
+                window:Notify({ Title = "Share", Text = what .. " code copied" })
+            else
+                codeBox:Set(code, true)
+                window:Notify({ Title = "Share", Text = what .. " code is in the box" })
+            end
+        end
+        sec:AddButtonRow({
+            { Name = "Copy config", Callback = function() share(window:ExportConfig(), "Config") end },
+            { Name = "Copy theme", Callback = function() share(window:ExportTheme(), "Theme") end },
+        })
+        sec:AddButton({ Name = "Import code", Tooltip = "Paste a config or theme code in the box first", Callback = function()
+            local ok, what = window:ImportCode(codeBox:Get())
+            window:Notify({ Title = "Share", Text = ok and ("Imported " .. what) or what })
+        end })
         refresh()
         return sec
     end
 
-    ------------------------------------------------------------------
-    -- ready-made Appearance tab content
-    ------------------------------------------------------------------
     function window:AddAppearanceSection(tab)
         local themeSec = tab:AddSection({ Name = "Theme", Side = "Left" })
         local preset = themeSec:AddDropdown({
@@ -2283,6 +2789,10 @@ function UI.newWindow(opts)
             Name = "Style", Values = { "glass", "solid" }, Default = THEME.mode, Save = false,
             Callback = function(m) UI.SetMode(m) end,
             Tooltip = "Glass lets the game show through, solid does not",
+        })
+        local fontPick = themeSec:AddDropdown({
+            Name = "Font", Values = FONT_NAMES, Default = THEME.font, Save = false, Divider = false,
+            Callback = function(f) THEME.font = f; ApplyTheme() end,
         })
         local opacity = themeSec:AddSlider({
             Name = "Opacity", Min = 20, Max = 100, Default = math.floor((THEME.opacity or 1) * 100 + 0.5), Suffix = "%",
@@ -2309,6 +2819,13 @@ function UI.newWindow(opts)
         colorRow("Lines", "stroke")
         colorRow("Text", "text")
         colorRow("Muted text", "subtext")
+        themeSec:AddDivider()
+        local gradToggle = themeSec:AddToggle({
+            Name = "Gradient accent", Default = THEME.gradient, Save = false,
+            Tooltip = "Blend the accent into Accent 2 on lines, fills and the logo",
+            Callback = function(on) THEME.gradient = on; ApplyTheme() end,
+        })
+        colorRow("Accent 2", "accent2")
 
         local fxSec = tab:AddSection({ Name = "Effects", Side = "Right" })
         local border = fxSec:AddDropdown({
@@ -2341,6 +2858,11 @@ function UI.newWindow(opts)
             Tooltip = "The spot under your mouse lights up",
             Callback = function(on) THEME.mouseGlow = on end,
         })
+        local perfToggle = fxSec:AddToggle({
+            Name = "Performance mode", Default = THEME.performance, Save = false,
+            Tooltip = "Turns off effects and animations for weak devices",
+            Callback = function(on) THEME.performance = on; ApplyTheme() end,
+        })
         local wmToggle = fxSec:AddToggle({
             Name = "Watermark", Default = THEME.watermark, Save = false,
             Tooltip = "Floating title, fps and time label",
@@ -2358,9 +2880,15 @@ function UI.newWindow(opts)
                 window:Notify({ Title = "Appearance", Text = "Appearance saved" })
             end },
             { Name = "Reset", Callback = function()
-                window:ResetAppearance()
-                preset:Set(nil, true)
-                window:Notify({ Title = "Appearance", Text = "Back to default" })
+                window:Confirm({
+                    Title = "Reset appearance", Text = "Go back to the default look?", ConfirmText = "Reset",
+                    Callback = function(yes)
+                        if not yes then return end
+                        window:ResetAppearance()
+                        preset:Set(nil, true)
+                        window:Notify({ Title = "Appearance", Text = "Back to default" })
+                    end,
+                })
             end },
         })
 
@@ -2376,14 +2904,13 @@ function UI.newWindow(opts)
             wmToggle:Set(THEME.watermark, true)
             kbToggle:Set(THEME.keybindList, true)
             opacity:Set(math.floor((THEME.opacity or 1) * 100 + 0.5), true)
+            fontPick:Set(THEME.font, true)
+            gradToggle:Set(THEME.gradient, true)
+            perfToggle:Set(THEME.performance, true)
         end
         return themeSec, fxSec
     end
 
-    ------------------------------------------------------------------
-    -- built-in Settings page, opened with the emblem. holds every UI
-    -- feature so user tabs never need to set them up.
-    ------------------------------------------------------------------
     local settingsTab = window:AddTab({ Name = "Settings", Internal = true })
     window.SettingsTab = settingsTab
     window._lastTab = nil
@@ -2403,8 +2930,48 @@ function UI.newWindow(opts)
         end },
         { Name = "Hide", Tooltip = "Hide the menu (menu key opens it)", Callback = function() window:SetOpen(false) end },
     })
-    iface:AddButton({ Name = "Unload UI", Tooltip = "Remove the whole UI", Callback = function() window:Destroy() end })
-    iface:AddLabel({ Text = "Imperium UI v2.4  |  click the emblem to go back" })
+    local soundToggle = iface:AddToggle({
+        Name = "Click sounds", Default = THEME.sounds, Save = false,
+        Callback = function(on) THEME.sounds = on end,
+    })
+    local volume = iface:AddSlider({
+        Name = "Volume", Min = 0, Max = 100, Default = math.floor(THEME.volume * 100 + 0.5), Suffix = "%", Save = false, Divider = false,
+        Callback = function(v) THEME.volume = v / 100 end,
+    })
+    local rippleToggle = iface:AddToggle({
+        Name = "Click ripple", Default = THEME.ripple, Save = false,
+        Callback = function(on) THEME.ripple = on end,
+    })
+    local consoleToggle = iface:AddToggle({
+        Name = "Output window", Default = THEME.console, Save = false,
+        Tooltip = "Panel for messages and errors (window:Log)",
+        Callback = function(on) window:SetConsole(on) end,
+    })
+    local captureToggle = iface:AddToggle({
+        Name = "Capture game output", Default = THEME.captureOutput, Save = false,
+        Tooltip = "Also show the game's own prints, warnings and errors",
+        Callback = function(on) THEME.captureOutput = on end,
+    })
+    syncers[#syncers + 1] = function()
+        soundToggle:Set(THEME.sounds, true)
+        volume:Set(math.floor(THEME.volume * 100 + 0.5), true)
+        rippleToggle:Set(THEME.ripple, true)
+        consoleToggle:Set(THEME.console, true)
+        captureToggle:Set(THEME.captureOutput, true)
+    end
+    iface:AddButton({ Name = "Unload UI", Tooltip = "Remove the whole UI", Callback = function()
+        window:Confirm({
+            Title = "Unload UI", Text = "Remove the whole interface? Run the script again to get it back.", ConfirmText = "Unload",
+            Callback = function(yes) if yes then window:Destroy() end end,
+        })
+    end })
+
+    local about = settingsTab:AddSection({ Name = "About", Side = "Left" })
+    about:AddParagraph({ Title = "Imperium UI v2.5", Text = "Click the emblem to get back to your tabs." })
+    about:AddParagraph({
+        Title = "What's new",
+        Text = "Multi-select dropdowns, character viewer, loader screen, confirm dialogs, intro splash, gradient accent, fonts, click sounds and ripple, share codes, performance mode, output window.",
+    })
 
     window:AddConfigSection(settingsTab, "Right")
 
@@ -2433,10 +3000,8 @@ function UI.newWindow(opts)
     emblemBtn.MouseEnter:Connect(function() paintEmblem(true) end)
     emblemBtn.MouseLeave:Connect(function() paintEmblem(false) end)
     attachTooltip(emblemBtn, "UI settings")
-    -- selecting a normal tab also leaves settings, so keep the emblem in sync
     window._paintEmblem = paintEmblem
 
-    -- clean logo image (falls back to the traced pixel emblem)
     if not opts.Logo and opts.FetchLogo ~= false then
         task.spawn(function()
             local id = loadLogoAsset(store.root, opts.LogoUrl or LOGO_URL)
@@ -2445,6 +3010,19 @@ function UI.newWindow(opts)
     end
 
     if opts.AutoLoadAppearance ~= false then window:LoadAppearance() end
+
+    if opts.Intro ~= false then
+        window:_hideNow()
+        task.spawn(function()
+            local l = UI.Loader({ Title = title.Text, Text = "Loading interface", Folder = store.root, Logo = opts.Logo })
+            for i = 1, 10 do
+                l:Set(nil, i / 10)
+                task.wait(0.06)
+            end
+            l:Done("Ready")
+            if gui.Parent then window:SetOpen(true) end
+        end)
+    end
 
     return window
 end

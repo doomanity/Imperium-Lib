@@ -1,38 +1,49 @@
--- Example: the Imperium mockup layout.
--- All UI settings (theme, effects, watermark, keybind list, menu key, configs)
--- are built in: click the emblem in the top left to open them.
 local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/doomanity/Imperium-Lib/refs/heads/main/ImperiumUI.lua"))()
+
+local loader = UI.Loader({ Title = "Imperium", Text = "Waiting for the game" })
+loader:Await(function() return game:IsLoaded() end, 20)
+loader:Set("Building menu", 0.6)
 
 local win = UI.newWindow({
     Title = "Imperium",
-    Folder = "Imperium",               -- where configs, appearance and the logo are saved
-    -- Mode = "glass",                 -- "glass" or "solid"
-    -- Logo = "rbxassetid://0",        -- your own uploaded logo instead of the built-in one
-    -- ToggleKey = Enum.KeyCode.Insert, -- default RightShift (can also be changed in settings)
+    Folder = "Imperium",
+    Intro = false,
 })
 
 local main = win:AddTab({ Name = "Main", Width = 69 })
-win:AddTab({ Name = "Visual", Width = 77 })
+local character = win:AddTab({ Name = "Character" })
 win:AddTab({ Name = "Helper", Width = 77 })
 win:AddTab({ Name = "Misc", Width = 77 })
 
--- Main > left column. Every control is saved in configs automatically.
 local general = main:AddSection({ Name = "General", Side = "Left" })
-general:AddToggle({ Name = "Placeholder", Tooltip = "Hover any control with a Tooltip to see this", Callback = function(on) print("toggle 1", on) end })
+general:AddToggle({ Name = "Placeholder", Tooltip = "Tooltips show up when you hover", Callback = function(on) win:Log("toggle is " .. tostring(on)) end })
 general:AddToggle({ Name = "Placeholder", Default = true })
 general:AddToggle({ Name = "Placeholder" })
--- Mode: "Press" (default), "Toggle" (flips on/off) or "Hold". Bound keys show in the keybind list.
-general:AddKeybind({ Name = "Keybind", Mode = "Toggle", Pressed = function(key, on) print("pressed", key, on) end })
+general:AddKeybind({ Name = "Keybind", Mode = "Toggle", Pressed = function(key, on) win:Log(key.Name .. " pressed, now " .. tostring(on)) end })
 general:AddSlider({ Name = "Value", Min = 0, Max = 100, Default = 50 })
 general:AddDropdown({ Name = "Mode", Values = { "Default", "Option 2", "Option 3" }, Default = "Default" })
+general:AddDropdown({ Name = "Pick many", Multi = true, Values = { "Red", "Green", "Blue", "Gold" }, Default = { "Gold" } })
 
--- Main > right column: your own controls
 local extra = main:AddSection({ Name = "Extra", Side = "Right" })
-extra:AddTextbox({ Placeholder = "Type something", Callback = function(t) print("text", t) end })
+extra:AddTextbox({ Placeholder = "Type something", Callback = function(t) win:Log("typed: " .. t) end })
 extra:AddColorPicker({ Name = "Color", Default = Color3.fromRGB(240, 192, 80) })
-extra:AddButtonRow({ { Name = "Hello", Callback = function() win:Notify({ Text = "Hello!" }) end }, { Name = "Settings", Callback = function() win:OpenSettings() end } })
+extra:AddButtonRow({
+    { Name = "Notify", Callback = function() win:Notify({ Text = "Hello!" }) end },
+    { Name = "Ask", Callback = function()
+        win:Confirm({ Title = "Question", Text = "Do you like the menu?", ConfirmText = "Yes", CancelText = "No", Callback = function(yes)
+            win:Log(yes and "they said yes" or "they said no", yes and "success" or "warn")
+        end })
+    end },
+})
+extra:AddButton({ Name = "Open output", Callback = function() win:SetConsole(true) end })
 
--- load the config marked as autoload, after everything above exists
+local avatar = character:AddSection({ Name = "Avatar", Side = "Left" })
+local view = avatar:AddCharacterView({ Height = 260, Spin = true })
+avatar:AddButton({ Name = "Refresh", Callback = function() view:Refresh() end })
+
+local info = character:AddSection({ Name = "Info", Side = "Right" })
+info:AddParagraph({ Title = "Character view", Text = "Shows your own avatar. Drag to rotate, scroll to zoom." })
+
 win:LoadAutoloadConfig()
-
-win:Notify({ Title = "Imperium", Text = "Loaded. Click the emblem for settings." })
+loader:Done("Ready")
+win:Notify({ Title = "Imperium", Text = "Click the emblem for settings." })
