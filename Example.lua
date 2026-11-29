@@ -1,17 +1,19 @@
--- Example: the layout from the Imperium screenshot, built with ImperiumUI.
+-- Example: the layout from the Imperium mockup, built with ImperiumUI.
 local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/doomanity/Imperium-Lib/refs/heads/main/ImperiumUI.lua"))()
 
 local win = UI.newWindow({
     Title = "Imperium",
-    -- Logo = "rbxassetid://0",       -- optional, replaces the drawn emblem
-    -- ToggleKey = Enum.KeyCode.Insert, -- default is RightShift, false disables it
+    Mode = "glass",                    -- "glass" or "solid"
+    -- Logo = "rbxassetid://0",        -- optional, replaces the drawn emblem
+    -- ToggleKey = Enum.KeyCode.Insert, -- default RightShift, false disables it
 })
 
-local main = win:AddTab({ Name = "Main" })
-win:AddTab({ Name = "Visual" })
-win:AddTab({ Name = "Helper" })
-win:AddTab({ Name = "Misc" })
-local appearance = win:AddTab({ Name = "Appearance" })
+-- widths match the mockup tab sizes
+local main = win:AddTab({ Name = "Main", Width = 69 })
+win:AddTab({ Name = "Visual", Width = 77 })
+win:AddTab({ Name = "Helper", Width = 77 })
+win:AddTab({ Name = "Misc", Width = 77 })
+local appearance = win:AddTab({ Name = "Appearance", Width = 133 })
 
 -- Main > left column
 local general = main:AddSection({ Name = "General", Side = "Left" })
@@ -30,8 +32,12 @@ config:AddButtonRow({ { Name = "Load" }, { Name = "Save" } })
 config:AddButtonRow({ { Name = "Create" }, { Name = "Delete" } })
 config:AddDivider()
 
--- Appearance: RGB colour picker that recolours the whole UI
+-- Appearance: glass / solid switch and an RGB colour picker for the accent
 local theme = appearance:AddSection({ Name = "Theme", Side = "Left" })
+theme:AddDropdown({
+    Name = "Style", Values = { "glass", "solid" }, Default = win:GetMode(),
+    Callback = function(m) win:SetMode(m) end,
+})
 theme:AddColorPicker({
     Name = "Accent",
     Default = UI.Theme.accent,
