@@ -1,5 +1,5 @@
 --!nocheck
--- Imperium UI Library v2.3
+-- Imperium UI Library v2.4
 -- UI only: window, tabs, sections and controls. No networking, no logging.
 --
 -- local UI  = loadstring(game:HttpGet("<raw url of this file>"))()
@@ -203,20 +203,103 @@ local function chevron(parent)
     return c
 end
 
+local function hasFnEarly(f) return type(f) == "function" end
+-- winged sword traced from the Imperium logo, 46 x 35 pixels.
+-- 1..3 = dark/mid/light, 4..6 = same shades at half coverage (soft edges)
+local EMBLEM_W, EMBLEM_H = 46, 35
+local EMBLEM = {
+    "......................5.......................",
+    "......................32......................",
+    ".....................5325.....................",
+    ".....................2211.....................",
+    "......................21......................",
+    "2.....................31....................62",
+    "23....................31...................632",
+    "5336..................31..................6324",
+    ".2333.................31................63332.",
+    ".523333...............31..............6333324.",
+    "..22333336............31............63333321..",
+    "...22233333366...52..5315..25...66333333222...",
+    "....22233333332..333333223323..33333332224....",
+    "......5233333325.111412114111.5333333225......",
+    "...225...5522222..4..6314..4..2232255...525...",
+    "....2223366522225....6314.....222266633322....",
+    "....4222333322222....6314....2222233332224....",
+    ".....4122222111222...6314...222111222221......",
+    ".......44144.5222224.6314.5122222.4414........",
+    "...........522211211453144112112225...........",
+    "........422222114111152114111111222224........",
+    ".........41111..211145211411124.41114.........",
+    "..............511111422114111125..............",
+    "..............44441142211.114.44..............",
+    ".....................2211.....................",
+    ".....................2211.....................",
+    ".....................2211.....................",
+    ".....................2211.....................",
+    ".....................2311.....................",
+    ".....................2311.....................",
+    ".....................5314.....................",
+    "......................31......................",
+    "......................21......................",
+    "......................54......................",
+    ".............................................."
+}
+
 local function buildEmblem(parent)
-    local e = mk("Frame", { Size = OFF(36, 26), Position = OFF(11, 6), BackgroundTransparency = 1 }, parent)
-    bar(e, 2, 24, 18, 13, 0)        -- blade
-    bar(e, 10, 2, 18, 8, 0)         -- guard
-    local feathers = { { 14, 28 }, { 12, 15 }, { 9, 3 } }
-    for _, s in ipairs({ -1, 1 }) do
-        for k, f in ipairs(feathers) do
-            local len, a = f[1], math.rad(f[2])
-            local px, py = 18 + s * 2, 9 + (k - 1) * 3
-            bar(e, len, 2, px + s * (len / 2) * math.cos(a), py - (len / 2) * math.sin(a), -s * f[2])
+    local e = mk("Frame", { Size = OFF(EMBLEM_W, EMBLEM_H), BackgroundTransparency = 1 }, parent)
+    local runs = {}
+    for y, line in ipairs(EMBLEM) do
+        local x = 1
+        while x <= #line do
+            local c = line:sub(x, x)
+            if c ~= "." then
+                local x2 = x
+                while x2 < #line and line:sub(x2 + 1, x2 + 1) == c do x2 = x2 + 1 end
+                local n = tonumber(c)
+                local f = mk("Frame", {
+                    Position = OFF(x - 1, y - 1), Size = OFF(x2 - x + 1, 1), BorderSizePixel = 0,
+                    BackgroundTransparency = n > 3 and 0.5 or 0,
+                }, e)
+                runs[#runs + 1] = { f = f, shade = (n - 1) % 3 + 1 }
+                x = x2
+            end
+            x = x + 1
         end
     end
+    reg(e, function()
+        local a = THEME.accent
+        local shades = {
+            a:Lerp(Color3.new(0, 0, 0), 0.42),
+            a:Lerp(Color3.new(0, 0, 0), 0.15),
+            a:Lerp(Color3.new(1, 1, 1), 0.18),
+        }
+        for _, r in ipairs(runs) do r.f.BackgroundColor3 = shades[r.shade] end
+    end)
     return e
 end
+
+-- the clean logo image is downloaded once from the repo and cached in the
+-- config folder, then shown with getcustomasset (executors only)
+local LOGO_URL = "https://raw.githubusercontent.com/doomanity/Imperium-Lib/main/assets/logo.png"
+local function loadLogoAsset(folder, url)
+    local custom = (hasFnEarly(getcustomasset) and getcustomasset) or (hasFnEarly(getsynasset) and getsynasset)
+    if not (custom and hasFnEarly(writefile)) then return nil end
+    local path = folder .. "/logo.png"
+    local have = false
+    if hasFnEarly(isfile) then
+        local ok, r = pcall(isfile, path)
+        have = ok and r == true
+    end
+    if not have then
+        local ok, data = pcall(function() return game:HttpGet(url) end)
+        if not ok or type(data) ~= "string" or data:sub(2, 4) ~= "PNG" then return nil end
+        if not pcall(writefile, path, data) then return nil end
+    end
+    local ok, id = pcall(custom, path)
+    return (ok and type(id) == "string") and id or nil
+end
+
+local function hasFn(f) return type(f) == "function" end
 
 local function inside(obj, p)
     if not obj.Visible then return false end
@@ -561,7 +644,6 @@ end
 -- when they exist, otherwise keeps data in memory for this session.
 ----------------------------------------------------------------------
 local memFiles = {}
-local function hasFn(f) return type(f) == "function" end
 
 local Store = {}
 Store.__index = Store
@@ -869,17 +951,30 @@ function UI.newWindow(opts)
     -- header
     ------------------------------------------------------------------
     local header = mk("Frame", { Size = U2(1, 0, 0, 38), BackgroundTransparency = 1, Active = true }, root)
-    if opts.Logo then
-        local img = mk("ImageLabel", {
-            BackgroundTransparency = 1, Image = opts.Logo, Size = OFF(36, 26),
-            Position = OFF(11, 6), ScaleType = Enum.ScaleType.Fit,
-        }, header)
-        reg(img, function(o) o.ImageColor3 = THEME.accent end)
-    else
-        buildEmblem(header)
+    -- emblem button: click to open the built-in UI settings
+    local emblemBtn = mk("TextButton", {
+        Position = OFF(8, 2), Size = OFF(EMBLEM_W + 4, EMBLEM_H), BackgroundTransparency = 1,
+        Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+    }, header)
+    local emblemHi = mk("Frame", { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, BackgroundTransparency = 1 }, emblemBtn)
+    local emblemHiStroke = stroke(emblemHi, "accent", 1, 1)
+    reg(emblemHi, function(o) o.BackgroundColor3 = THEME.accent end)
+    local emblemHolder = mk("Frame", { Position = OFF(2, 0), Size = OFF(EMBLEM_W, EMBLEM_H), BackgroundTransparency = 1 }, emblemBtn)
+    local pixelEmblem = buildEmblem(emblemHolder)
+    local logoImg = mk("ImageLabel", {
+        BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Fit,
+        Image = opts.Logo or "", Visible = opts.Logo ~= nil,
+    }, emblemHolder)
+    reg(logoImg, function(o) o.ImageColor3 = THEME.accent end)
+    pixelEmblem.Visible = opts.Logo == nil
+    local function setLogo(id)
+        logoImg.Image = id
+        logoImg.Visible = true
+        pixelEmblem.Visible = false
     end
+
     local title = text(header, opts.Title or "Imperium", 19)
-    title.Position = OFF(56, 6)
+    title.Position = OFF(62, 6)
     title.Size = U2(1, -240, 0, 26)
     weight(title, Enum.FontWeight.Medium)
 
@@ -993,11 +1088,10 @@ function UI.newWindow(opts)
 
     local toggleKey = opts.ToggleKey
     if toggleKey == nil then toggleKey = Enum.KeyCode.RightShift end
-    if toggleKey then
-        connect(UIS.InputBegan, function(i, gp)
-            if not gp and window._listening == 0 and i.KeyCode == toggleKey then window:Toggle() end
-        end)
-    end
+    local defaultToggleKey = toggleKey
+    connect(UIS.InputBegan, function(i, gp)
+        if toggleKey and not gp and window._listening == 0 and i.KeyCode == toggleKey then window:Toggle() end
+    end)
 
     ------------------------------------------------------------------
     -- window api
@@ -1264,7 +1358,9 @@ function UI.newWindow(opts)
     function window:SaveConfig(name)
         name = cleanName(name)
         if name == "" then return false, "enter a config name" end
-        local data = { version = 1, tab = window.current and window.current.Name or nil, flags = {} }
+        local cur = window.current
+        if cur and cur.Internal then cur = window._lastTab end
+        local data = { version = 1, tab = cur and cur.Name or nil, flags = {} }
         for flag, e in pairs(window.Flags) do
             local ok, v = pcall(e.get)
             if ok and v ~= nil then data.flags[flag] = v end
@@ -1316,7 +1412,13 @@ function UI.newWindow(opts)
     local function syncAppearance() for _, f in ipairs(syncers) do pcall(f) end end
     local defaultAppearance = snapshotAppearance()
 
-    function window:GetAppearance() return snapshotAppearance() end
+    local function fullAppearance()
+        local t = snapshotAppearance()
+        t.menuKey = toggleKey and toggleKey.Name or false
+        return t
+    end
+    defaultAppearance.menuKey = defaultToggleKey and defaultToggleKey.Name or false
+    function window:GetAppearance() return fullAppearance() end
     function window:ApplyAppearance(t)
         if type(t) ~= "table" then return false end
         for _, k in ipairs(THEME_COLORS) do
@@ -1333,6 +1435,11 @@ function UI.newWindow(opts)
         if tonumber(t.opacity) then THEME.opacity = math.clamp(tonumber(t.opacity), 0.2, 1) end
         if t.watermark ~= nil then THEME.watermark = t.watermark and true or false end
         if t.keybindList ~= nil then THEME.keybindList = t.keybindList and true or false end
+        if t.menuKey ~= nil then
+            local k = false
+            if type(t.menuKey) == "string" then pcall(function() k = Enum.KeyCode[t.menuKey] end) end
+            toggleKey = k or false
+        end
         ApplyTheme()
         syncAppearance()
         return true
@@ -1347,7 +1454,7 @@ function UI.newWindow(opts)
         return true
     end
     function window:SaveAppearance()
-        local json = encode(snapshotAppearance())
+        local json = encode(fullAppearance())
         if not json then return false end
         store:write("appearance.json", json)
         return true
@@ -1374,7 +1481,7 @@ function UI.newWindow(opts)
         local btn = mk("TextButton", {
             Size = OFF(width, 23), AutoButtonColor = false, BorderSizePixel = 0,
             Font = FONT, TextSize = TS, Text = name, LayoutOrder = #window.tabs + 1,
-        }, tabBar)
+        }, (not to.Internal) and tabBar or nil)
         local st = mk("UIStroke", {
             ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter,
         }, btn)
@@ -1410,6 +1517,7 @@ function UI.newWindow(opts)
             end
             page.Visible = true
             applyFilter(tab)
+            if window._paintEmblem then window._paintEmblem(false) end
             -- keep the selected tab fully visible in the tab bar
             local bx = btn.AbsolutePosition.X - tabBar.AbsolutePosition.X + tabBar.CanvasPosition.X
             local viewW = tabBar.AbsoluteWindowSize.X
@@ -2092,8 +2200,11 @@ function UI.newWindow(opts)
             return section
         end
 
-        window.tabs[#window.tabs + 1] = tab
-        if #window.tabs == 1 then activate() end
+        tab.Internal = to.Internal and true or false
+        if not to.Internal then
+            window.tabs[#window.tabs + 1] = tab
+            if #window.tabs == 1 then activate() end
+        end
         return tab
     end
 
@@ -2267,6 +2378,70 @@ function UI.newWindow(opts)
             opacity:Set(math.floor((THEME.opacity or 1) * 100 + 0.5), true)
         end
         return themeSec, fxSec
+    end
+
+    ------------------------------------------------------------------
+    -- built-in Settings page, opened with the emblem. holds every UI
+    -- feature so user tabs never need to set them up.
+    ------------------------------------------------------------------
+    local settingsTab = window:AddTab({ Name = "Settings", Internal = true })
+    window.SettingsTab = settingsTab
+    window._lastTab = nil
+
+    window:AddAppearanceSection(settingsTab)
+
+    local iface = settingsTab:AddSection({ Name = "Interface", Side = "Left" })
+    local menuKeyBind = iface:AddKeybind({
+        Name = "Menu key", Default = toggleKey or nil, Save = false,
+        Tooltip = "Key that shows and hides the menu",
+        Callback = function(k) toggleKey = k or false end,
+    })
+    syncers[#syncers + 1] = function() menuKeyBind:Set(toggleKey or nil, true) end
+    iface:AddButtonRow({
+        { Name = "Center", Tooltip = "Move the window back to the middle", Callback = function()
+            root.Position = UDim2.fromScale(0.5, 0.5)
+        end },
+        { Name = "Hide", Tooltip = "Hide the menu (menu key opens it)", Callback = function() window:SetOpen(false) end },
+    })
+    iface:AddButton({ Name = "Unload UI", Tooltip = "Remove the whole UI", Callback = function() window:Destroy() end })
+    iface:AddLabel({ Text = "Imperium UI v2.4  |  click the emblem to go back" })
+
+    window:AddConfigSection(settingsTab, "Right")
+
+    local function paintEmblem(hover)
+        local open = window.current == settingsTab
+        emblemHi.BackgroundTransparency = open and 0.85 or (hover and 0.93 or 1)
+        emblemHiStroke.Transparency = open and 0.2 or (hover and 0.6 or 1)
+    end
+    function window:OpenSettings()
+        if window.current ~= settingsTab then
+            window._lastTab = window.current
+            settingsTab.Select()
+        end
+        paintEmblem(false)
+    end
+    function window:CloseSettings()
+        if window.current == settingsTab then
+            local back = window._lastTab or window.tabs[1]
+            if back then back.Select() end
+        end
+        paintEmblem(false)
+    end
+    emblemBtn.MouseButton1Click:Connect(function()
+        if window.current == settingsTab then window:CloseSettings() else window:OpenSettings() end
+    end)
+    emblemBtn.MouseEnter:Connect(function() paintEmblem(true) end)
+    emblemBtn.MouseLeave:Connect(function() paintEmblem(false) end)
+    attachTooltip(emblemBtn, "UI settings")
+    -- selecting a normal tab also leaves settings, so keep the emblem in sync
+    window._paintEmblem = paintEmblem
+
+    -- clean logo image (falls back to the traced pixel emblem)
+    if not opts.Logo and opts.FetchLogo ~= false then
+        task.spawn(function()
+            local id = loadLogoAsset(store.root, opts.LogoUrl or LOGO_URL)
+            if id and gui.Parent then setLogo(id) end
+        end)
     end
 
     if opts.AutoLoadAppearance ~= false then window:LoadAppearance() end
