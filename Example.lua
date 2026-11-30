@@ -11,6 +11,8 @@ loader:Run(function()
         Title = "Imperium",
         Folder = "Imperium",
         Intro = false,
+        Layout = "Top",
+        ThreeD = false,
     })
 
     local main = win:AddTab({ Name = "Main", Width = 69 })

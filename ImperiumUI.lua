@@ -12,7 +12,9 @@ local LP = Players.LocalPlayer
 local FONT = Enum.Font.RobotoMono
 local TS = 13
 
-local WIN_W, WIN_H = 520, 550
+local BASE_W, WIN_H = 520, 550
+local SIDE_W = 126
+local WIN_W = BASE_W
 
 local U2 = UDim2.new
 local V2 = Vector2.new
@@ -47,6 +49,9 @@ local THEME = {
     performance = false,
     console     = false,
     captureOutput = false,
+    layout      = "Top",
+    threeD      = false,
+    dim         = 0.45,
 }
 
 local FONT_NAMES = { "RobotoMono", "Code", "Gotham", "Ubuntu", "SourceSans", "Roboto", "Montserrat", "Nunito", "Michroma", "Arcade" }
@@ -103,6 +108,7 @@ local function snapshotAppearance()
     t.opacity, t.watermark, t.keybindList = THEME.opacity, THEME.watermark, THEME.keybindList
     t.font, t.gradient, t.sounds, t.volume = THEME.font, THEME.gradient, THEME.sounds, THEME.volume
     t.ripple, t.performance, t.console, t.captureOutput = THEME.ripple, THEME.performance, THEME.console, THEME.captureOutput
+    t.layout, t.threeD, t.dim = THEME.layout, THEME.threeD, THEME.dim
     return t
 end
 
@@ -790,7 +796,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.6",
+    Version = "2.7",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -957,6 +963,10 @@ function UI.newWindow(opts)
     if opts.Watermark ~= nil then THEME.watermark = opts.Watermark end
     if opts.KeybindList ~= nil then THEME.keybindList = opts.KeybindList end
     if tonumber(opts.Opacity) then THEME.opacity = math.clamp(opts.Opacity, 0.2, 1) end
+    if opts.Layout == "Split" or opts.Layout == "Top" then THEME.layout = opts.Layout end
+    if opts.ThreeD ~= nil then THEME.threeD = opts.ThreeD and true or false end
+    if tonumber(opts.Dim) then THEME.dim = math.clamp(opts.Dim, 0, 0.9) end
+    WIN_W = THEME.layout == "Split" and BASE_W + SIDE_W or BASE_W
     local window = { tabs = {}, current = nil, conns = {}, _listening = 0 }
 
     local function connect(sig, fn)
@@ -1026,6 +1036,61 @@ function UI.newWindow(opts)
     end
     connect(gui:GetPropertyChangedSignal("AbsoluteSize"), fit)
     fit()
+
+    local open, animToken, sliding, homePos = true, 0, false, nil
+    local NK = NumberSequenceKeypoint.new
+    local DEPTH = 7
+
+    local dim = mk("Frame", {
+        Name = "Dim", Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK, BackgroundTransparency = 1,
+        BorderSizePixel = 0, ZIndex = 0, Visible = false,
+    }, gui)
+
+    local depth = mk("Frame", { Name = "Depth", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0, Visible = false }, root)
+    local shadowBottom = mk("Frame", {
+        Position = U2(0, DEPTH + 6, 1, DEPTH), Size = U2(1, -6, 0, 18), BackgroundColor3 = BLACK, BorderSizePixel = 0,
+    }, depth)
+    mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NK(0, 0.5), NK(1, 1) }) }, shadowBottom)
+    local shadowRight = mk("Frame", {
+        Position = U2(1, DEPTH, 0, DEPTH + 6), Size = U2(0, 18, 1, -6), BackgroundColor3 = BLACK, BorderSizePixel = 0,
+    }, depth)
+    mk("UIGradient", { Rotation = 0, Transparency = NumberSequence.new({ NK(0, 0.5), NK(1, 1) }) }, shadowRight)
+    local slabRight = mk("Frame", { Position = U2(1, 0, 0, DEPTH), Size = U2(0, DEPTH, 1, 0), BorderSizePixel = 0 }, depth)
+    local slabBottom = mk("Frame", { Position = U2(0, DEPTH, 1, 0), Size = U2(1, 0, 0, DEPTH), BorderSizePixel = 0 }, depth)
+    local slabEdgeRight = mk("Frame", { Position = U2(1, -1, 0, 0), Size = U2(0, 1, 1, 0), BorderSizePixel = 0, BackgroundTransparency = 0.45 }, slabRight)
+    local slabEdgeBottom = mk("Frame", { Position = U2(0, 0, 1, -1), Size = U2(1, 0, 0, 1), BorderSizePixel = 0, BackgroundTransparency = 0.45 }, slabBottom)
+    reg(depth, function()
+        slabRight.BackgroundColor3 = gold():Lerp(BLACK, 0.62)
+        slabBottom.BackgroundColor3 = gold():Lerp(BLACK, 0.8)
+        slabEdgeRight.BackgroundColor3 = gold()
+        slabEdgeBottom.BackgroundColor3 = gold()
+    end)
+    mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NK(0, 0), NK(1, 0.35) }) }, slabRight)
+    local sheen = mk("Frame", { Size = U2(1, 0, 0, 140), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, depth)
+    mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NK(0, 0.9), NK(1, 1) }) }, sheen)
+    mk("Frame", {
+        Position = OFF(1, 1), Size = U2(1, -2, 0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.82, BorderSizePixel = 0,
+    }, depth)
+    mk("Frame", {
+        Position = OFF(1, 1), Size = U2(0, 1, 1, -2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.88, BorderSizePixel = 0,
+    }, depth)
+
+    local function dimGoal()
+        if THEME.threeD and open then return 1 - math.clamp(tonumber(THEME.dim) or 0.45, 0, 0.9) end
+        return 1
+    end
+    local function apply3D()
+        depth.Visible = THEME.threeD and true or false
+        local g = dimGoal()
+        dim.BackgroundTransparency = g
+        dim.Visible = g < 1
+        if sliding and not THEME.threeD then
+            sliding = false
+            if homePos then root.Position = homePos end
+            rootScale.Scale = scale
+        end
+    end
+    reg(depth, apply3D)
 
     local mouseLocal = nil
     connect(UIS.InputChanged, function(i)
@@ -1249,6 +1314,47 @@ function UI.newWindow(opts)
 
     local pages = mk("Frame", { Position = OFF(10, 82), Size = U2(1, -20, 1, -95), BackgroundTransparency = 1 }, root)
 
+    local sideHolder = mk("Frame", {
+        Name = "Sidebar", Position = OFF(10, 46), Size = U2(0, SIDE_W - 6, 1, -59), BorderSizePixel = 0, Visible = false,
+    }, root)
+    surface(sideHolder, "panel")
+    stroke(sideHolder, "stroke", 1)
+    local sideScroll = mk("ScrollingFrame", {
+        Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarImageTransparency = 0.3,
+    }, sideHolder)
+    reg(sideScroll, function(o) o.ScrollBarImageColor3 = THEME.accent end)
+    mk("UIPadding", {
+        PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 5),
+    }, sideScroll)
+    mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, sideScroll)
+
+    local layoutShown = nil
+    local function applyLayout()
+        local split = THEME.layout == "Split"
+        if layoutShown == split then return end
+        layoutShown = split
+        local w = split and BASE_W + SIDE_W or BASE_W
+        local resized = w ~= WIN_W
+        WIN_W = w
+        root.Size = OFF(WIN_W, WIN_H)
+        tabBar.Visible = not split
+        sideHolder.Visible = split
+        pages.Position = split and OFF(10 + SIDE_W, 46) or OFF(10, 82)
+        pages.Size = split and U2(1, -(20 + SIDE_W), 1, -59) or U2(1, -20, 1, -95)
+        for _, t in ipairs(window.tabs) do
+            t.Button.Parent = split and sideScroll or tabBar
+            if t.Paint then t.Paint() end
+        end
+        if resized then
+            fit()
+            fxName = nil
+            applyEffect()
+        end
+    end
+    reg(pages, applyLayout)
+
     local popup = nil
     function window:ClosePopup()
         if popup then
@@ -1311,31 +1417,63 @@ function UI.newWindow(opts)
     window.Gui = gui
     window.Root = root
 
-    local open, animToken = true, 0
     function window:SetOpen(want)
         if want == open then return end
         open = want
         animToken = animToken + 1
         local token = animToken
+        local threeD = THEME.threeD
         if want then
             root.Visible, overlay.Visible = true, true
-            rootScale.Scale = scale * 0.92
-            animate(rootScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = scale }):Play()
+            if threeD then
+                local target = sliding and homePos or root.Position
+                homePos, sliding = target, true
+                root.Position = U2(0, -(WIN_W * scale) / 2 - 80, target.Y.Scale, target.Y.Offset)
+                rootScale.Scale = scale * 0.94
+                dim.Visible = true
+                animate(dim, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = dimGoal() }):Play()
+                animate(rootScale, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = scale }):Play()
+                local tw = animate(root, TweenInfo.new(0.5, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = target })
+                tw.Completed:Connect(function()
+                    if token == animToken then sliding = false end
+                end)
+                tw:Play()
+            else
+                rootScale.Scale = scale * 0.92
+                animate(rootScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = scale }):Play()
+            end
         else
             window:ClosePopup()
-            local tw = animate(rootScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = scale * 0.92 })
-            tw.Completed:Connect(function()
-                if token ~= animToken then return end
-                root.Visible, overlay.Visible = false, false
-                rootScale.Scale = scale
-            end)
-            tw:Play()
+            if threeD then
+                local from = sliding and homePos or root.Position
+                homePos, sliding = from, true
+                animate(dim, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 }):Play()
+                local tw = animate(root, TweenInfo.new(0.3, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
+                    Position = U2(0, -(WIN_W * scale) / 2 - 80, from.Y.Scale, from.Y.Offset),
+                })
+                tw.Completed:Connect(function()
+                    if token ~= animToken then return end
+                    root.Visible, overlay.Visible, dim.Visible = false, false, false
+                    root.Position = homePos
+                    rootScale.Scale = scale
+                    sliding = false
+                end)
+                tw:Play()
+            else
+                local tw = animate(rootScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = scale * 0.92 })
+                tw.Completed:Connect(function()
+                    if token ~= animToken then return end
+                    root.Visible, overlay.Visible = false, false
+                    rootScale.Scale = scale
+                end)
+                tw:Play()
+            end
         end
     end
     function window:Toggle() window:SetOpen(not open) end
     function window:_hideNow()
         open = false
-        root.Visible, overlay.Visible = false, false
+        root.Visible, overlay.Visible, dim.Visible = false, false, false
     end
     function window:IsOpen() return open end
     function window:SetTitle(t) title.Text = t end
@@ -1770,9 +1908,15 @@ function UI.newWindow(opts)
     window.Store = store
 
     function window:ListConfigs() return store:list("configs") end
-    function window:SaveConfig(name)
+    function window:ConfigExists(name)
+        name = cleanName(name)
+        if name == "" then return false end
+        return store:read("configs/" .. name .. ".json") ~= nil
+    end
+    function window:SaveConfig(name, noOverwrite)
         name = cleanName(name)
         if name == "" then return false, "enter a config name" end
+        if noOverwrite and window:ConfigExists(name) then return false, "config already exists" end
         local cur = window.current
         if cur and cur.Internal then cur = window._lastTab end
         local data = { version = 1, tab = cur and cur.Name or nil, flags = {} }
@@ -1784,6 +1928,12 @@ function UI.newWindow(opts)
         if not json then return false, "could not encode config" end
         store:write("configs/" .. name .. ".json", json)
         return true
+    end
+    function window:OverwriteConfig(name)
+        name = cleanName(name)
+        if name == "" then return false, "no config selected" end
+        if not window:ConfigExists(name) then return false, "config not found" end
+        return window:SaveConfig(name)
     end
     function window:LoadConfig(name)
         name = cleanName(name)
@@ -1882,7 +2032,9 @@ function UI.newWindow(opts)
         if t.watermark ~= nil then THEME.watermark = t.watermark and true or false end
         if t.keybindList ~= nil then THEME.keybindList = t.keybindList and true or false end
         if type(t.font) == "string" and table.find(FONT_NAMES, t.font) then THEME.font = t.font end
-        for _, key in ipairs({ "gradient", "sounds", "ripple", "performance", "console", "captureOutput" }) do
+        if t.layout == "Top" or t.layout == "Split" then THEME.layout = t.layout end
+        if tonumber(t.dim) then THEME.dim = math.clamp(tonumber(t.dim), 0, 0.9) end
+        for _, key in ipairs({ "gradient", "sounds", "ripple", "performance", "console", "captureOutput", "threeD" }) do
             if t[key] ~= nil then THEME[key] = t[key] and true or false end
         end
         if tonumber(t.volume) then THEME.volume = math.clamp(tonumber(t.volume), 0, 1) end
@@ -1916,6 +2068,25 @@ function UI.newWindow(opts)
         return window:ApplyAppearance(t)
     end
     function window:ResetAppearance() return window:ApplyAppearance(defaultAppearance) end
+    function window:SetLayout(name)
+        if name ~= "Split" and name ~= "Top" then return false end
+        THEME.layout = name
+        ApplyTheme()
+        syncAppearance()
+        return true
+    end
+    function window:GetLayout() return THEME.layout end
+    function window:Set3D(on)
+        THEME.threeD = on and true or false
+        ApplyTheme()
+        syncAppearance()
+    end
+    function window:Is3D() return THEME.threeD end
+    function window:SetDim(amount)
+        THEME.dim = math.clamp(tonumber(amount) or 0.45, 0, 0.9)
+        ApplyTheme()
+        syncAppearance()
+    end
     function window:Destroy()
         for _, c in ipairs(window.conns) do pcall(function() c:Disconnect() end) end
         gui:Destroy()
@@ -1929,12 +2100,22 @@ function UI.newWindow(opts)
         local btn = mk("TextButton", {
             Size = OFF(width, 23), AutoButtonColor = false, BorderSizePixel = 0,
             Font = FONT, TextSize = TS, Text = name, LayoutOrder = #window.tabs + 1,
-        }, (not to.Internal) and tabBar or nil)
+        }, (not to.Internal) and (layoutShown and sideScroll or tabBar) or nil)
         local st = mk("UIStroke", {
             ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter,
         }, btn)
         local tabGrad = mk("UIGradient", { Enabled = false }, st)
         pressFx(btn)
+        local marker = mk("Frame", { Size = U2(0, 2, 1, -10), Position = OFF(4, 5), BorderSizePixel = 0, Visible = false }, btn)
+        accentFill(marker)
+        local function sizeBtn()
+            if layoutShown then
+                btn.Size = U2(1, 0, 0, 26)
+            else
+                btn.Size = OFF(to.Width or math.max(70, textWidth(name) + 30), 23)
+            end
+        end
+        sizeBtn()
 
         local page = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, pages)
         local tab = { Name = name, Button = btn, Page = page, sections = {} }
@@ -1951,7 +2132,8 @@ function UI.newWindow(opts)
                 tabGrad.Enabled = false
                 st.Color = hover and gold() or THEME.stroke
             end
-            if not to.Width then btn.Size = OFF(math.max(70, textWidth(name) + 30), 23) end
+            sizeBtn()
+            marker.Visible = active and layoutShown == true
             st.Thickness = active and 2 or 1
         end
         tab.Paint = paint
@@ -1973,13 +2155,24 @@ function UI.newWindow(opts)
             page.Visible = true
             applyFilter(tab)
             if window._paintEmblem then window._paintEmblem(false) end
-            local bx = btn.AbsolutePosition.X - tabBar.AbsolutePosition.X + tabBar.CanvasPosition.X
-            local viewW = tabBar.AbsoluteWindowSize.X
-            local cx = tabBar.CanvasPosition.X
-            if bx < cx then
-                tabBar.CanvasPosition = V2(math.max(0, bx - 4), 0)
-            elseif bx + btn.AbsoluteSize.X > cx + viewW then
-                tabBar.CanvasPosition = V2(bx + btn.AbsoluteSize.X - viewW + 4, 0)
+            if btn.Parent and layoutShown then
+                local by = btn.AbsolutePosition.Y - sideScroll.AbsolutePosition.Y + sideScroll.CanvasPosition.Y
+                local viewH = sideScroll.AbsoluteWindowSize.Y
+                local cy = sideScroll.CanvasPosition.Y
+                if by < cy then
+                    sideScroll.CanvasPosition = V2(0, math.max(0, by - 4))
+                elseif by + btn.AbsoluteSize.Y > cy + viewH then
+                    sideScroll.CanvasPosition = V2(0, by + btn.AbsoluteSize.Y - viewH + 4)
+                end
+            elseif btn.Parent then
+                local bx = btn.AbsolutePosition.X - tabBar.AbsolutePosition.X + tabBar.CanvasPosition.X
+                local viewW = tabBar.AbsoluteWindowSize.X
+                local cx = tabBar.CanvasPosition.X
+                if bx < cx then
+                    tabBar.CanvasPosition = V2(math.max(0, bx - 4), 0)
+                elseif bx + btn.AbsoluteSize.X > cx + viewW then
+                    tabBar.CanvasPosition = V2(bx + btn.AbsoluteSize.X - viewW + 4, 0)
+                end
             end
             paint()
         end
@@ -3034,9 +3227,18 @@ function UI.newWindow(opts)
         sec:AddButtonRow({
             { Name = "Create", Callback = function()
                 local n = cleanName(nameBox:Get())
-                local ok, err = window:SaveConfig(n)
-                if ok then refresh(n); nameBox:Set("", true) end
-                window:Notify({ Title = "Config", Text = ok and ("Created " .. n) or err })
+                local existed = n ~= "" and window:ConfigExists(n)
+                local function create()
+                    local ok, err = window:SaveConfig(n)
+                    if ok then refresh(n); nameBox:Set("", true) end
+                    window:Notify({ Title = "Config", Text = ok and ((existed and "Overwrote " or "Created ") .. n) or err })
+                end
+                if not existed then return create() end
+                window:Confirm({
+                    Title = "Overwrite config", Text = "\"" .. n .. "\" already exists. Replace it with your current settings?",
+                    ConfirmText = "Overwrite",
+                    Callback = function(yes) if yes then create() end end,
+                })
             end },
             { Name = "Delete", Callback = function()
                 local n = selected()
@@ -3052,6 +3254,22 @@ function UI.newWindow(opts)
                 })
             end },
         })
+        sec:AddButton({ Name = "Overwrite", Tooltip = "Replace the selected config with your current settings", Callback = function()
+            local n = selected()
+            if n == "" then
+                window:Notify({ Title = "Config", Text = "Select a config first" })
+                return
+            end
+            window:Confirm({
+                Title = "Overwrite config", Text = "Replace \"" .. n .. "\" with your current settings? The old values are lost.",
+                ConfirmText = "Overwrite",
+                Callback = function(yes)
+                    if not yes then return end
+                    local ok, err = window:OverwriteConfig(n)
+                    window:Notify({ Title = "Config", Text = ok and ("Overwrote " .. n) or err })
+                end,
+            })
+        end })
         sec:AddDivider()
         sec:AddButton({ Name = "Set Autoload", Callback = function()
             local n = selected()
@@ -3236,6 +3454,21 @@ function UI.newWindow(opts)
         end },
         { Name = "Hide", Tooltip = "Hide the menu (menu key opens it)", Callback = function() window:SetOpen(false) end },
     })
+    local layoutPick = iface:AddDropdown({
+        Name = "Tab layout", Values = { "Top", "Split" }, Default = THEME.layout, Save = false,
+        Tooltip = "Top keeps the tabs in a bar, Split gives them a side panel",
+        Callback = function(v) THEME.layout = v; ApplyTheme() end,
+    })
+    local threeToggle = iface:AddToggle({
+        Name = "3D mode", Default = THEME.threeD, Save = false,
+        Tooltip = "Depth edges, and the window slides in from the left over a dimmed game",
+        Callback = function(on) THEME.threeD = on; ApplyTheme() end,
+    })
+    local dimSlider = iface:AddSlider({
+        Name = "Dim amount", Min = 0, Max = 90, Default = math.floor(THEME.dim * 100 + 0.5), Suffix = "%", Save = false,
+        DependsOn = threeToggle, Tooltip = "How dark the game gets behind the window",
+        Callback = function(v) THEME.dim = v / 100; ApplyTheme() end,
+    })
     local soundToggle = iface:AddToggle({
         Name = "Click sounds", Default = THEME.sounds, Save = false,
         Callback = function(on) THEME.sounds = on end,
@@ -3259,6 +3492,9 @@ function UI.newWindow(opts)
         Callback = function(on) THEME.captureOutput = on end,
     })
     syncers[#syncers + 1] = function()
+        layoutPick:Set(THEME.layout, true)
+        threeToggle:Set(THEME.threeD, true)
+        dimSlider:Set(math.floor(THEME.dim * 100 + 0.5), true)
         soundToggle:Set(THEME.sounds, true)
         volume:Set(math.floor(THEME.volume * 100 + 0.5), true)
         rippleToggle:Set(THEME.ripple, true)
@@ -3276,7 +3512,7 @@ function UI.newWindow(opts)
     about:AddParagraph({ Title = "Imperium UI v" .. UI.Version, Text = "Click the emblem to get back to your tabs." })
     about:AddParagraph({
         Title = "What's new",
-        Text = "Multi-select dropdowns, character viewer, loader screen, confirm dialogs, intro splash, gradient accent, fonts, click sounds and ripple, share codes, performance mode, output window.",
+        Text = "Split tab layout, 3D mode with a dimmed game, config overwrite, per-control settings, conditional controls, output window, share codes.",
     })
 
     window:AddConfigSection(settingsTab, "Right")
