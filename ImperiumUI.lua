@@ -796,12 +796,82 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.7",
+    Version = "2.8",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
     EffectNames = EFFECT_NAMES, BorderNames = BORDER_NAMES,
 }
+
+local ASSET_BASE = "https://raw.githubusercontent.com/doomanity/Imperium-Lib/main/assets/"
+UI.Assets = {
+    Logo = ASSET_BASE .. "logo.png",
+    Brush = ASSET_BASE .. "brush.png",
+    Skull = ASSET_BASE .. "skull.png",
+}
+
+local assetIds = {}
+local function ensureFolder(path)
+    if hasFnEarly(isfolder) and hasFnEarly(makefolder) then
+        pcall(function() if not isfolder(path) then makefolder(path) end end)
+    end
+end
+
+function UI.GetAsset(name, folder)
+    name = tostring(name or "")
+    if name:match("^rbxasset") then return name end
+    local url, key = UI.Assets[name], name
+    if not url and name:match("^https?://") then
+        url = name
+        key = (name:match("([^/\\]+)$") or "asset"):gsub("%.png$", ""):gsub("[^%w_%-]", "_")
+    end
+    if not url then return nil end
+    folder = folder or "Imperium"
+    local memo = folder .. "/" .. key
+    if assetIds[memo] then return assetIds[memo] end
+    local custom = (hasFnEarly(getcustomasset) and getcustomasset) or (hasFnEarly(getsynasset) and getsynasset)
+    if not (custom and hasFnEarly(writefile)) then return nil end
+    ensureFolder(folder)
+    ensureFolder(folder .. "/assets")
+    local path = folder .. "/assets/" .. key .. ".png"
+    local have = false
+    if hasFnEarly(isfile) then
+        local ok, r = pcall(isfile, path)
+        have = ok and r == true
+    end
+    if not have then
+        local ok, data = pcall(function() return game:HttpGet(url) end)
+        if not ok or type(data) ~= "string" or data:sub(2, 4) ~= "PNG" then return nil end
+        if not pcall(writefile, path, data) then return nil end
+    end
+    local ok, id = pcall(custom, path)
+    if ok and type(id) == "string" and id ~= "" then
+        assetIds[memo] = id
+        return id
+    end
+    return nil
+end
+
+function UI.Image(o)
+    o = o or {}
+    local img = mk("ImageLabel", {
+        Name = tostring(o.Asset or "Image"), BackgroundTransparency = 1, BorderSizePixel = 0, Image = "",
+        Size = o.Size or OFF(250, 83), Position = o.Position or UDim2.new(), AnchorPoint = o.AnchorPoint or V2(0, 0),
+        ImageColor3 = o.Color or Color3.new(1, 1, 1), ImageTransparency = o.Transparency or 0,
+        ScaleType = o.ScaleType or Enum.ScaleType.Fit, ZIndex = o.ZIndex or 1,
+    })
+    if o.Parent then img.Parent = o.Parent end
+    task.spawn(function()
+        local id = UI.GetAsset(o.Asset, o.Folder)
+        if not id then
+            warn("[ImperiumUI] could not load asset \"" .. tostring(o.Asset) .. "\" (needs HttpGet, writefile and getcustomasset)")
+            return
+        end
+        img.Image = id
+        if o.Loaded then fire(o.Loaded, img) end
+    end)
+    return img
+end
 
 function UI.SetTheme(t)
     for k, v in pairs(t or {}) do THEME[k] = v end
@@ -1906,6 +1976,12 @@ function UI.newWindow(opts)
 
     local store = newStore(opts.Folder or "Imperium")
     window.Store = store
+    function window:GetAsset(name) return UI.GetAsset(name, store.root) end
+    function window:Image(o)
+        o = o or {}
+        o.Folder = o.Folder or store.root
+        return UI.Image(o)
+    end
 
     function window:ListConfigs() return store:list("configs") end
     function window:ConfigExists(name)
