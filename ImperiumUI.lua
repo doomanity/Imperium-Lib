@@ -54,7 +54,7 @@ local THEME = {
     dim         = 0.45,
 }
 
-local FONT_NAMES = { "RobotoMono", "Code", "Gotham", "Ubuntu", "SourceSans", "Roboto", "Montserrat", "Nunito", "Michroma", "Arcade" }
+local FONT_NAMES = { "RobotoMono", "Code", "Gotham", "Ubuntu", "SourceSans", "Roboto", "Montserrat", "Nunito", "Michroma", "Arcade", "HigherJump" }
 local SOUNDS = {
     Click = "rbxasset://sounds/clickfast.wav",
     Toggle = "rbxasset://sounds/clickfast.wav",
@@ -135,12 +135,43 @@ local function reg(obj, fn)
     pcall(fn, obj)
 end
 
+local CUSTOM_FONTS = {}
+local CUSTOM_FACE, CUSTOM_FAMILY = nil, nil
+local fontFaces, fontLoading, fontFailSinks = {}, {}, {}
+local fontFolder = "Imperium"
+local loadFontFace = nil
+local ApplyTheme
+
 local function syncFont()
-    local ok, f = pcall(function() return Enum.Font[THEME.font] end)
+    local name = THEME.font
+    if CUSTOM_FONTS[name] then
+        FONT = Enum.Font.RobotoMono
+        local have = fontFaces[name]
+        if have then
+            CUSTOM_FACE, CUSTOM_FAMILY = have.face, have.family
+            return
+        end
+        CUSTOM_FACE, CUSTOM_FAMILY = nil, nil
+        if loadFontFace and not fontLoading[name] then
+            fontLoading[name] = true
+            task.spawn(function()
+                local ok = loadFontFace(name)
+                fontLoading[name] = nil
+                if not ok then
+                    THEME.font = "RobotoMono"
+                    for _, f in ipairs(fontFailSinks) do pcall(f, name) end
+                end
+                ApplyTheme()
+            end)
+        end
+        return
+    end
+    CUSTOM_FACE, CUSTOM_FAMILY = nil, nil
+    local ok, f = pcall(function() return Enum.Font[name] end)
     FONT = (ok and f) or Enum.Font.RobotoMono
 end
 
-local function ApplyTheme()
+function ApplyTheme()
     syncFont()
     for _, e in ipairs(registry) do pcall(e.fn, e.obj) end
 end
@@ -148,6 +179,7 @@ end
 local function mk(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props or {}) do o[k] = v end
+    if CUSTOM_FACE and (class == "TextLabel" or class == "TextButton" or class == "TextBox") then o.FontFace = CUSTOM_FACE end
     if parent then o.Parent = parent end
     return o
 end
@@ -209,6 +241,10 @@ local weighted = {}
 local function weight(lbl, w)
     weighted[#weighted + 1] = { lbl = lbl, w = w }
     pcall(function()
+        if CUSTOM_FACE then
+            lbl.FontFace = Font.new(CUSTOM_FAMILY, w)
+            return
+        end
         local f = Font.fromEnum(FONT)
         f.Weight = w
         lbl.FontFace = f
@@ -350,6 +386,49 @@ local function loadLogoAsset(folder, url)
 end
 
 local function hasFn(f) return type(f) == "function" end
+
+local function ensureFolder(path)
+    if hasFnEarly(isfolder) and hasFnEarly(makefolder) then
+        pcall(function() if not isfolder(path) then makefolder(path) end end)
+    end
+end
+
+loadFontFace = function(name, folder)
+    local url = CUSTOM_FONTS[name]
+    if not url then return false end
+    if fontFaces[name] then return true end
+    local custom = (hasFnEarly(getcustomasset) and getcustomasset) or (hasFnEarly(getsynasset) and getsynasset)
+    if not (custom and hasFnEarly(writefile)) then return false end
+    folder = folder or fontFolder
+    ensureFolder(folder)
+    ensureFolder(folder .. "/fonts")
+    local ttf = folder .. "/fonts/" .. name .. ".ttf"
+    local fam = folder .. "/fonts/" .. name .. ".json"
+    local have = false
+    if hasFnEarly(isfile) then
+        local ok, r = pcall(isfile, ttf)
+        have = ok and r == true
+    end
+    if not have then
+        local ok, data = pcall(function() return game:HttpGet(url) end)
+        if not ok or type(data) ~= "string" or #data < 4096 then return false end
+        local sig = data:sub(1, 4)
+        if sig ~= "\0\1\0\0" and sig ~= "OTTO" and sig ~= "true" then return false end
+        if not pcall(writefile, ttf, data) then return false end
+    end
+    local okTtf, ttfId = pcall(custom, ttf)
+    if not okTtf or type(ttfId) ~= "string" then return false end
+    local okJson, json = pcall(function()
+        return HttpService:JSONEncode({ name = name, faces = { { name = "Regular", weight = 400, style = "normal", assetId = ttfId } } })
+    end)
+    if not okJson or not pcall(writefile, fam, json) then return false end
+    local okFam, famId = pcall(custom, fam)
+    if not okFam or type(famId) ~= "string" then return false end
+    local okFace, face = pcall(function() return Font.new(famId) end)
+    if not okFace or not face then return false end
+    fontFaces[name] = { face = face, family = famId }
+    return true
+end
 
 local function inside(obj, p)
     if not obj.Visible then return false end
@@ -796,7 +875,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.8",
+    Version = "2.9",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -810,13 +889,15 @@ UI.Assets = {
     Skull = ASSET_BASE .. "skull.png",
 }
 
-local assetIds = {}
-local function ensureFolder(path)
-    if hasFnEarly(isfolder) and hasFnEarly(makefolder) then
-        pcall(function() if not isfolder(path) then makefolder(path) end end)
-    end
+CUSTOM_FONTS.HigherJump = ASSET_BASE .. "fonts/HigherJump.ttf"
+UI.Fonts = CUSTOM_FONTS
+
+function UI.GetFont(name, folder)
+    if not fontFaces[name] and not loadFontFace(name, folder) then return nil end
+    return fontFaces[name].face
 end
 
+local assetIds = {}
 function UI.GetAsset(name, folder)
     name = tostring(name or "")
     if name:match("^rbxasset") then return name end
@@ -1037,6 +1118,7 @@ function UI.newWindow(opts)
     if opts.ThreeD ~= nil then THEME.threeD = opts.ThreeD and true or false end
     if tonumber(opts.Dim) then THEME.dim = math.clamp(opts.Dim, 0, 0.9) end
     WIN_W = THEME.layout == "Split" and BASE_W + SIDE_W or BASE_W
+    if opts.Folder then fontFolder = opts.Folder end
     local window = { tabs = {}, current = nil, conns = {}, _listening = 0 }
 
     local function connect(sig, fn)
@@ -1066,15 +1148,21 @@ function UI.newWindow(opts)
     end
 
     local gui = makeGui("ImperiumUI", 100)
-    local lastFont = FONT
+    local lastFont, lastFace = FONT, CUSTOM_FACE
     reg(gui, function(g)
-        if lastFont == FONT then return end
-        lastFont = FONT
+        if lastFont == FONT and lastFace == CUSTOM_FACE then return end
+        lastFont, lastFace = FONT, CUSTOM_FACE
         for _, d in ipairs(g:GetDescendants()) do
-            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then d.Font = FONT end
+            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                if CUSTOM_FACE then d.FontFace = CUSTOM_FACE else d.Font = FONT end
+            end
         end
         for _, wl in ipairs(weighted) do
             pcall(function()
+                if CUSTOM_FACE then
+                    wl.lbl.FontFace = Font.new(CUSTOM_FAMILY, wl.w)
+                    return
+                end
                 local f = Font.fromEnum(FONT)
                 f.Weight = wl.w
                 wl.lbl.FontFace = f
@@ -2144,6 +2232,10 @@ function UI.newWindow(opts)
         return window:ApplyAppearance(t)
     end
     function window:ResetAppearance() return window:ApplyAppearance(defaultAppearance) end
+    fontFailSinks[#fontFailSinks + 1] = function(name)
+        window:Notify({ Title = "Font", Text = name .. " needs getcustomasset and writefile, using the default font" })
+        syncAppearance()
+    end
     function window:SetLayout(name)
         if name ~= "Split" and name ~= "Top" then return false end
         THEME.layout = name
@@ -3588,7 +3680,7 @@ function UI.newWindow(opts)
     about:AddParagraph({ Title = "Imperium UI v" .. UI.Version, Text = "Click the emblem to get back to your tabs." })
     about:AddParagraph({
         Title = "What's new",
-        Text = "Split tab layout, 3D mode with a dimmed game, config overwrite, per-control settings, conditional controls, output window, share codes.",
+        Text = "Higher Jump font, brush and skull assets, split tab layout, 3D mode, config overwrite, per-control settings, conditional controls.",
     })
 
     window:AddConfigSection(settingsTab, "Right")
