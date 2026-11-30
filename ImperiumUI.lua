@@ -790,7 +790,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.5.1",
+    Version = "2.6",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -2050,7 +2050,7 @@ function UI.newWindow(opts)
             local n = 0
             local lastDivider = true
 
-            local function nextOrder() n = n + 1; return n end
+            local function nextOrder() n = n + 2; return n end
             local function row(h, name, o)
                 lastDivider = false
                 local r = mk("Frame", { Size = U2(1, 0, 0, h), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, body)
@@ -2810,10 +2810,155 @@ function UI.newWindow(opts)
                 return api
             end
 
-            for _, method in ipairs({
+            local WRAPPED = {
                 "AddToggle", "AddKeybind", "AddSlider", "AddDropdown", "AddTextbox", "AddButton",
                 "AddButtonRow", "AddColorPicker", "AddLabel", "AddParagraph", "AddCharacterView",
-            }) do
+            }
+            local HAS_SETTINGS = {
+                AddToggle = true, AddKeybind = true, AddSlider = true, AddDropdown = true, AddTextbox = true, AddColorPicker = true,
+            }
+
+            local function attachSettings(api, parentItem, method, o)
+                local group
+                function api:AddSettings(go)
+                    if group then return group.proxy end
+                    go = go or {}
+                    group = { expanded = false, shown = false }
+                    local parentRow = parentItem.row
+
+                    local frame = mk("Frame", {
+                        Size = U2(1, 0, 0, 0), BackgroundTransparency = 1, ClipsDescendants = true,
+                        Visible = false, LayoutOrder = parentRow.LayoutOrder + 1,
+                    }, parentRow.Parent)
+                    local inner = mk("Frame", { Size = U2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, frame)
+                    mk("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 4) }, inner)
+                    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, inner)
+                    local line = mk("Frame", { Size = U2(0, 2, 1, -6), Position = OFF(2, 2), BorderSizePixel = 0, BackgroundTransparency = 0.45 }, frame)
+                    accentFill(line)
+
+                    local gItem = { row = frame, name = "", depOk = true }
+                    gItem.check = function() return group.shown and parentItem.depOk ~= false end
+                    secObj.items[#secObj.items + 1] = gItem
+
+                    local labeled = type(o) == "table" and o.Name ~= nil
+                    local gpos
+                    if method == "AddToggle" then gpos = U2(1, -8, 0.5, 0)
+                    elseif method == "AddColorPicker" then gpos = U2(1, -44, 0.5, 0)
+                    elseif labeled and (method ~= "AddTextbox" or o.Placeholder ~= nil) then gpos = U2(1, -8, 0, 7)
+                    else gpos = U2(1, -34, 0, 10) end
+                    local gear = mk("TextButton", {
+                        Size = OFF(16, 16), AnchorPoint = V2(0.5, 0.5), Position = gpos,
+                        BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 3,
+                    }, parentRow)
+                    local icon = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 3 }, gear)
+                    local teeth = {}
+                    for i = 0, 7 do
+                        local a = i * math.pi / 4
+                        teeth[#teeth + 1] = mk("Frame", {
+                            Size = OFF(3, 3), AnchorPoint = V2(0.5, 0.5), Position = OFF(8 + math.cos(a) * 6.2, 8 + math.sin(a) * 6.2),
+                            Rotation = math.deg(a), BorderSizePixel = 0, ZIndex = 3,
+                        }, icon)
+                    end
+                    local ring = mk("Frame", { Size = OFF(9, 9), AnchorPoint = V2(0.5, 0.5), Position = OFF(8, 8), BackgroundTransparency = 1, ZIndex = 3 }, icon)
+                    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, ring)
+                    local ringStroke = mk("UIStroke", { Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, ring)
+
+                    local hover = false
+                    local function paint()
+                        local c = group.expanded and THEME.accent or (hover and THEME.text or THEME.subtext)
+                        for _, t in ipairs(teeth) do t.BackgroundColor3 = c end
+                        ringStroke.Color = c
+                    end
+                    reg(gear, function() paint() end)
+                    gear.MouseEnter:Connect(function() hover = true; paint() end)
+                    gear.MouseLeave:Connect(function() hover = false; paint() end)
+                    attachTooltip(gear, go.Tooltip or "Settings")
+
+                    local token = 0
+                    local function setOpen(v)
+                        v = v and true or false
+                        if v == group.expanded and (v == group.shown) then return end
+                        group.expanded = v
+                        token = token + 1
+                        local tk = token
+                        paint()
+                        animate(icon, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Rotation = v and 90 or 0 }):Play()
+                        if v then
+                            group.shown = true
+                            frame.AutomaticSize = Enum.AutomaticSize.None
+                            frame.Size = U2(1, 0, 0, 0)
+                            refreshSection(secObj, window.query)
+                            local h = inner.AbsoluteSize.Y / math.max(scale, 0.01)
+                            if h <= 0 then
+                                frame.AutomaticSize = Enum.AutomaticSize.Y
+                                return
+                            end
+                            local tw = animate(frame, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = U2(1, 0, 0, h) })
+                            tw.Completed:Connect(function()
+                                if tk == token and group.expanded then
+                                    frame.AutomaticSize = Enum.AutomaticSize.Y
+                                    frame.Size = U2(1, 0, 0, 0)
+                                end
+                            end)
+                            tw:Play()
+                        else
+                            local h = frame.AbsoluteSize.Y / math.max(scale, 0.01)
+                            frame.AutomaticSize = Enum.AutomaticSize.None
+                            frame.Size = U2(1, 0, 0, h)
+                            local tw = animate(frame, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Size = U2(1, 0, 0, 0) })
+                            tw.Completed:Connect(function()
+                                if tk == token and not group.expanded then
+                                    group.shown = false
+                                    refreshSection(secObj, window.query)
+                                end
+                            end)
+                            tw:Play()
+                        end
+                    end
+                    gear.MouseButton1Click:Connect(function()
+                        playSound("Click")
+                        setOpen(not group.expanded)
+                    end)
+
+                    local proxy = {}
+                    local groupLast = true
+                    local function inGroup(fn, ...)
+                        local savedBody, savedLast = body, lastDivider
+                        body, lastDivider = inner, groupLast
+                        local results = table.pack(pcall(fn, ...))
+                        groupLast = lastDivider
+                        body, lastDivider = savedBody, savedLast
+                        if not results[1] then error(results[2], 3) end
+                        return table.unpack(results, 2, results.n)
+                    end
+                    for _, m in ipairs(WRAPPED) do
+                        proxy[m] = function(_, co, ...)
+                            local r = inGroup(section[m], section, co, ...)
+                            if type(co) == "table" and type(co.Name) == "string" then
+                                gItem.name = gItem.name .. " " .. string.lower(co.Name)
+                            end
+                            return r
+                        end
+                    end
+                    function proxy:AddDivider() inGroup(addDivider) end
+                    function proxy:Open() setOpen(true) end
+                    function proxy:Close() setOpen(false) end
+                    function proxy:Toggle() setOpen(not group.expanded) end
+                    function proxy:IsOpen() return group.expanded end
+                    group.proxy = proxy
+
+                    if go.Open then
+                        group.expanded, group.shown = true, true
+                        frame.AutomaticSize = Enum.AutomaticSize.Y
+                        icon.Rotation = 90
+                    end
+                    paint()
+                    refreshSection(secObj, window.query)
+                    return proxy
+                end
+            end
+
+            for _, method in ipairs(WRAPPED) do
                 local original = section[method]
                 section[method] = function(self2, o, ...)
                     local before = #secObj.items
@@ -2832,6 +2977,7 @@ function UI.newWindow(opts)
                                 refreshSection(secObj, window.query)
                             end
                             function api:IsVisible() return item.depOk ~= false and secObj.shown ~= false end
+                            if HAS_SETTINGS[method] then attachSettings(api, item, method, o) end
                         end
                         refreshSection(secObj, window.query)
                     end

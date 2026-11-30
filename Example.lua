@@ -48,12 +48,17 @@ loader:Run(function()
     info:AddParagraph({ Title = "Character view", Text = "Shows your own avatar. Drag to rotate, scroll to zoom." })
 
     local debug = helper:AddSection({ Name = "Hitbox debug", Side = "Left" })
-    local show = debug:AddDropdown({ Name = "Show hitbox", Values = { "Server", "Client" }, Default = "Server" })
-    debug:AddColorPicker({ Name = "Server color", DependsOn = show, Value = "Server" })
-    debug:AddSlider({ Name = "Server thickness", Min = 1, Max = 5, Default = 2, DependsOn = show, Value = "Server" })
-    debug:AddColorPicker({ Name = "Client color", DependsOn = show, Value = "Client" })
-    local offset = debug:AddToggle({ Name = "Ping offset", DependsOn = show, Value = "Client" })
-    debug:AddSlider({ Name = "Offset ms", Min = 0, Max = 300, Default = 80, DependsOn = offset })
+
+    local server = debug:AddToggle({ Name = "Show server hitbox" })
+    local serverSettings = server:AddSettings()
+    serverSettings:AddColorPicker({ Name = "Server color", Default = Color3.fromRGB(255, 90, 90) })
+    serverSettings:AddSlider({ Name = "Server thickness", Min = 1, Max = 5, Default = 2 })
+
+    local client = debug:AddToggle({ Name = "Show client hitbox" })
+    local clientSettings = client:AddSettings()
+    clientSettings:AddColorPicker({ Name = "Client color", Default = Color3.fromRGB(90, 160, 255) })
+    local offset = clientSettings:AddToggle({ Name = "Ping offset" })
+    clientSettings:AddSlider({ Name = "Offset ms", Min = 0, Max = 300, Default = 80, DependsOn = offset })
 
     local feats = helper:AddSection({ Name = "Features", Side = "Right" })
     local trail = feats:AddToggle({ Name = "Trail" })
