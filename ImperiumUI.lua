@@ -875,7 +875,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.11",
+    Version = "2.12",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -939,6 +939,7 @@ end
 UI.Sounds = {
     Glassed = ASSET_BASE .. "sounds/glassed.mp3",
     GlassBreak = ASSET_BASE .. "sounds/glass_break.mp3",
+    AmVoice = ASSET_BASE .. "sounds/am_voice.mp3",
 }
 
 local soundIds = {}
