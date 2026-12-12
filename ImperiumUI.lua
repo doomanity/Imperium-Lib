@@ -875,7 +875,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.10",
+    Version = "2.11",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -975,6 +975,25 @@ function UI.GetSound(name, folder)
     if ok and type(id) == "string" and id ~= "" then
         soundIds[memo] = id
         return id
+    end
+    return nil
+end
+
+-- Models: Lua mesh data files under assets/models (see assets/models/CREDITS.md). UI.LoadModelData(name)
+-- downloads assets/models/<name>.lua and returns its table { verts, tris, colors, credit }, or nil.
+local modelData = {}
+function UI.LoadModelData(name)
+    name = tostring(name or "")
+    if modelData[name] then return modelData[name] end
+    if not name:match("^[%w_%-]+$") or not hasFnEarly(loadstring) then return nil end
+    local ok, source = pcall(function() return game:HttpGet(ASSET_BASE .. "models/" .. name .. ".lua") end)
+    if not ok or type(source) ~= "string" or source:sub(1, 3) == "404" then return nil end
+    local chunk = loadstring(source)
+    if not chunk then return nil end
+    local okRun, data = pcall(chunk)
+    if okRun and type(data) == "table" and type(data.verts) == "table" and type(data.tris) == "table" then
+        modelData[name] = data
+        return data
     end
     return nil
 end
