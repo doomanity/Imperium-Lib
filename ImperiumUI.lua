@@ -875,7 +875,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.9",
+    Version = "2.10",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -931,6 +931,65 @@ function UI.GetAsset(name, folder)
         return id
     end
     return nil
+end
+
+-- Sounds: mp3 files under assets/sounds, downloaded once into <folder>/sounds and loaded with
+-- getcustomasset. UI.GetSound(name) returns an asset id for Sound.SoundId, or nil when the
+-- executor lacks HttpGet, writefile or getcustomasset. UI.PlaySound(name, parent, volume) plays one.
+UI.Sounds = {
+    Glassed = ASSET_BASE .. "sounds/glassed.mp3",
+    GlassBreak = ASSET_BASE .. "sounds/glass_break.mp3",
+}
+
+local soundIds = {}
+function UI.GetSound(name, folder)
+    name = tostring(name or "")
+    if name:match("^rbxasset") then return name end
+    local url, key = UI.Sounds[name], name
+    if not url and name:match("^https?://") then
+        url = name
+        key = (name:match("([^/\\]+)$") or "sound"):gsub("%.mp3$", ""):gsub("%.ogg$", ""):gsub("[^%w_%-]", "_")
+    end
+    if not url then return nil end
+    folder = folder or "Imperium"
+    local memo = folder .. "/" .. key
+    if soundIds[memo] then return soundIds[memo] end
+    local custom = (hasFnEarly(getcustomasset) and getcustomasset) or (hasFnEarly(getsynasset) and getsynasset)
+    if not (custom and hasFnEarly(writefile)) then return nil end
+    ensureFolder(folder)
+    ensureFolder(folder .. "/sounds")
+    local ext = url:match("%.(%w+)$") or "mp3"
+    local path = folder .. "/sounds/" .. key .. "." .. ext
+    local have = false
+    if hasFnEarly(isfile) then
+        local ok, r = pcall(isfile, path)
+        have = ok and r == true
+    end
+    if not have then
+        local ok, data = pcall(function() return game:HttpGet(url) end)
+        -- a missing file comes back as a short "404: Not Found" text, not audio
+        if not ok or type(data) ~= "string" or #data < 512 or data:sub(1, 3) == "404" then return nil end
+        if not pcall(writefile, path, data) then return nil end
+    end
+    local ok, id = pcall(custom, path)
+    if ok and type(id) == "string" and id ~= "" then
+        soundIds[memo] = id
+        return id
+    end
+    return nil
+end
+
+function UI.PlaySound(name, parent, volume, folder)
+    local id = UI.GetSound(name, folder)
+    if not id then return nil end
+    local sound = Instance.new("Sound")
+    sound.SoundId = id
+    sound.Volume = volume or 0.5
+    sound.Parent = parent or workspace.CurrentCamera or workspace
+    sound:Play()
+    sound.Ended:Connect(function() sound:Destroy() end)
+    task.delay(30, function() if sound.Parent then sound:Destroy() end end)
+    return sound
 end
 
 function UI.Image(o)
