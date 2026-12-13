@@ -875,7 +875,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.14",
+    Version = "2.15",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -887,6 +887,7 @@ UI.Assets = {
     Logo = ASSET_BASE .. "logo.png",
     Brush = ASSET_BASE .. "brush.png",
     Skull = ASSET_BASE .. "skull.png",
+    TimeskipSmear = ASSET_BASE .. "timeskip_smear.png",
 }
 
 CUSTOM_FONTS.HigherJump = ASSET_BASE .. "fonts/HigherJump.ttf"
