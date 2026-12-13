@@ -941,8 +941,9 @@ UI.Sounds = {
     Glassed = ASSET_BASE .. "sounds/glassed.mp3",
     GlassBreak = ASSET_BASE .. "sounds/glass_break.mp3",
     AmVoice = ASSET_BASE .. "sounds/am_voice.mp3",
-    TimeskipErase = ASSET_BASE .. "sounds/timeskip_erase.mp3",
-    TimeskipResume = ASSET_BASE .. "sounds/timeskip_resume.mp3",
+    TimeskipStart = ASSET_BASE .. "sounds/timeskip_start.mp3",
+    TimeskipActive = ASSET_BASE .. "sounds/timeskip_active.mp3",
+    TimeskipEnd = ASSET_BASE .. "sounds/timeskip_end.mp3",
     AmMusic = ASSET_BASE .. "sounds/am_music.mp3",
 }
 
