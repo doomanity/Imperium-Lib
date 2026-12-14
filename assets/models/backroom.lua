@@ -5,7 +5,7 @@
 -- Changes: converted to Lua data, scaled x3 to studs, rectangles merged into textured slabs,
 -- the remaining triangles given one averaged color each; hidden faces (floor underside, light boxes) dropped.
 -- Format:
---   rects: 20 numbers each: center xyz, U axis xyz, normal xyz, U length, V length, texture (0 trim,
+--   rects: 19 numbers each: center xyz, U axis xyz, normal xyz, U length, V length, texture (0 trim,
 --          1 carpet, 3 wall, 4 ceiling, -1 light), studs per tile U, V, offset U, V, color rgb
 --   tris:  13 numbers each: a xyz, b xyz, c xyz, color rgb, light flag (-1 light)
 --   spots: open floor points (x, y, z), at least 4 studs from any wall
