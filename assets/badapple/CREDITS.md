@@ -7,6 +7,6 @@ Used by the Grave Digger loader's Bad Apple feature. The video file was supplied
 
 ## Files
 
-- `frames_64x48.txt`, `frames_96x72.txt`: the PV at 30 fps, downscaled and thresholded to black and white, stored as run lengths. The first line is `BA1 W H fps count`. Each following line is one frame: runs alternating white, black, white... in row order from the top left, first run white (may be 0), each run a little-endian base-32 varint in the alphabet `0-9A-Za-z+/` (digits 32-63 mean "more follows"). A line `=` repeats the previous frame.
-- `beats.lua`: drum onset times in centiseconds, detected from the song by band (kick 30-150 Hz, snare 1.5-5 kHz, hat 7-11 kHz).
+- `frames_64x48.txt`, `frames_96x72.txt`, `frames_128x96.txt`, `frames_160x120.txt`: the PV at 30 fps, downscaled and thresholded to black and white, stored as run lengths. The first line is `BA1 W H fps count`. Each following line is one frame: runs alternating white, black, white... in row order from the top left, first run white (may be 0), each run a little-endian base-32 varint in the alphabet `0-9A-Za-z+/` (digits 32-63 mean "more follows"). A line `=` repeats the previous frame.
+- `beats.lua`: the song's tempo (138 BPM), first beat and drum sections, plus detected kick, snare and hat hits in milliseconds, each snapped to the sixteenth-note grid.
 - `../sounds/badapple.mp3`: the song, taken from the same video file.
