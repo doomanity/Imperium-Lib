@@ -11,7 +11,7 @@ loader:Run(function()
         Title = "Imperium",
         Folder = "Imperium",
         Intro = false,
-        Layout = "Top",
+        Layout = "Top", -- "Top", "Split" or "Character" (every section floats around your body in 3D)
         ThreeD = false,
     })
 
@@ -49,7 +49,7 @@ loader:Run(function()
     local info = character:AddSection({ Name = "Info", Side = "Right" })
     info:AddParagraph({ Title = "Character view", Text = "Shows your own avatar. Drag to rotate, scroll to zoom." })
 
-    local debug = helper:AddSection({ Name = "Hitbox debug", Side = "Left" })
+    local debug = helper:AddSection({ Name = "Hitbox debug", Side = "Left", Part = "Torso" }) -- Part: which body part its window hangs on
 
     local server = debug:AddToggle({ Name = "Show server hitbox" })
     local serverSettings = server:AddSettings()

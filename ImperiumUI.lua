@@ -6,6 +6,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 
@@ -52,6 +53,7 @@ local THEME = {
     layout      = "Top",
     threeD      = false,
     dim         = 0.45,
+    stage       = "Auto",
 }
 
 local FONT_NAMES = { "RobotoMono", "Code", "Gotham", "Ubuntu", "SourceSans", "Roboto", "Montserrat", "Nunito", "Michroma", "Arcade", "HigherJump" }
@@ -74,7 +76,7 @@ local BORDER_NAMES = { "Runner", "Twin", "Pulse", "Static", "Off" }
 local EFFECT_NAMES = { "None", "Net", "Grid", "Embers", "Stars", "Shine", "Rain", "Snow", "Aurora", "Matrix" }
 
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
-local PRESET_ORDER = { "Imperium", "Crimson", "Emerald", "Royal", "Amethyst", "Frost", "Mono" }
+local PRESET_ORDER = { "Imperium", "Crimson", "Emerald", "Royal", "Amethyst", "Frost", "Mono", "Hologram" }
 local PRESETS = {
     Imperium = { accent = rgb(240, 192, 80),  bg = rgb(18, 18, 18), panel = rgb(13, 13, 13), box = rgb(24, 24, 24), popup = rgb(22, 22, 22), stroke = rgb(80, 80, 80), text = rgb(235, 235, 235), subtext = rgb(150, 150, 150) },
     Crimson  = { accent = rgb(232, 72, 85),   bg = rgb(20, 14, 15), panel = rgb(14, 10, 11), box = rgb(28, 19, 20), popup = rgb(26, 18, 19), stroke = rgb(92, 60, 63), text = rgb(240, 230, 230), subtext = rgb(160, 140, 142) },
@@ -82,6 +84,7 @@ local PRESETS = {
     Royal    = { accent = rgb(100, 150, 255), bg = rgb(14, 16, 23), panel = rgb(10, 11, 17), box = rgb(21, 24, 33), popup = rgb(19, 22, 31), stroke = rgb(62, 70, 98), text = rgb(230, 234, 245), subtext = rgb(140, 146, 168) },
     Amethyst = { accent = rgb(180, 120, 255), bg = rgb(18, 14, 23), panel = rgb(12, 10, 17), box = rgb(27, 21, 34), popup = rgb(25, 19, 32), stroke = rgb(80, 64, 100), text = rgb(238, 232, 245), subtext = rgb(155, 145, 170) },
     Frost    = { accent = rgb(140, 220, 255), bg = rgb(15, 19, 23), panel = rgb(10, 13, 16), box = rgb(22, 28, 33), popup = rgb(20, 26, 31), stroke = rgb(66, 84, 98), text = rgb(232, 240, 246), subtext = rgb(142, 158, 170) },
+    Hologram = { accent = rgb(92, 190, 255),  bg = rgb(30, 40, 56), panel = rgb(38, 54, 78), box = rgb(24, 36, 54), popup = rgb(22, 32, 48), stroke = rgb(78, 116, 156), text = rgb(236, 243, 250), subtext = rgb(160, 182, 206) },
     Mono     = { accent = rgb(225, 225, 225), bg = rgb(16, 16, 16), panel = rgb(11, 11, 11), box = rgb(23, 23, 23), popup = rgb(21, 21, 21), stroke = rgb(78, 78, 78), text = rgb(238, 238, 238), subtext = rgb(150, 150, 150) },
 }
 
@@ -108,7 +111,7 @@ local function snapshotAppearance()
     t.opacity, t.watermark, t.keybindList = THEME.opacity, THEME.watermark, THEME.keybindList
     t.font, t.gradient, t.sounds, t.volume = THEME.font, THEME.gradient, THEME.sounds, THEME.volume
     t.ripple, t.performance, t.console, t.captureOutput = THEME.ripple, THEME.performance, THEME.console, THEME.captureOutput
-    t.layout, t.threeD, t.dim = THEME.layout, THEME.threeD, THEME.dim
+    t.layout, t.threeD, t.dim, t.stage = THEME.layout, THEME.threeD, THEME.dim, THEME.stage
     return t
 end
 
@@ -430,8 +433,41 @@ loadFontFace = function(name, folder)
     return true
 end
 
+-- Windows of the 3D layout are SurfaceGuis: their children count pixels on the window, the mouse
+-- counts pixels on the screen. These turn one into the other.
+local surfacePanels = {}
+local function panelOf(obj)
+    local g = obj:FindFirstAncestorOfClass("SurfaceGui")
+    return g and surfacePanels[g] or nil
+end
+local function mouseNow()
+    return UIS:GetMouseLocation() - GuiService:GetGuiInset()
+end
+local function toPanel(panel, p)
+    local cam = workspace.CurrentCamera
+    local ray = cam:ScreenPointToRay(p.X, p.Y)
+    local cf, size = panel.part.CFrame, panel.part.Size
+    local o, d = cf:PointToObjectSpace(ray.Origin), cf:VectorToObjectSpace(ray.Direction)
+    if math.abs(d.Z) > 1e-4 then
+        local t = (-size.Z / 2 - o.Z) / d.Z
+        if t > 0 then
+            local hit = o + d * t
+            panel.lastPoint = V2((0.5 - hit.X / size.X) * panel.canvas.X, (0.5 - hit.Y / size.Y) * panel.canvas.Y)
+        end
+    end
+    return panel.lastPoint or V2(-1, -1)
+end
+local function fromPanel(panel, v)
+    local size = panel.part.Size
+    local at = workspace.CurrentCamera:WorldToScreenPoint(panel.part.CFrame * Vector3.new(
+        (0.5 - v.X / panel.canvas.X) * size.X, (0.5 - v.Y / panel.canvas.Y) * size.Y, -size.Z / 2))
+    return V2(at.X, at.Y)
+end
+
 local function inside(obj, p)
     if not obj.Visible then return false end
+    local panel = panelOf(obj)
+    if panel then p = toPanel(panel, p) end
     local a, s = obj.AbsolutePosition, obj.AbsoluteSize
     return p.X >= a.X and p.X <= a.X + s.X and p.Y >= a.Y and p.Y <= a.Y + s.Y
 end
@@ -446,6 +482,13 @@ end
 
 local function pos(i)
     return V2(i.Position.X, i.Position.Y)
+end
+
+-- where a press or move is, in the pixels of the window that `obj` sits on
+local function spotOn(obj, i, pressed)
+    local panel = panelOf(obj)
+    if panel then return toPanel(panel, pressed and mouseNow() or pos(i)) end
+    return pos(i)
 end
 
 local function makeButton(parent, o, fx)
@@ -875,7 +918,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.15",
+    Version = "2.16",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -1185,6 +1228,730 @@ function UI.Loader(o)
     return loader
 end
 
+-- the 3D layout ("Character"): every section is its own small window floating around your character.
+-- The windows are real SurfaceGuis in the world, placed in front of the camera each frame, and thin
+-- lines tie each one to the body. ctx holds the few things it needs from newWindow.
+local STAGE_WHO = { "Auto", "Hologram", "My character" }
+local STAGE_PPU = 60      -- window pixels per stage unit
+local STAGE_RES = 2       -- windows are drawn at 2x and shrunk, so text stays sharp
+local STAGE_HALF = 5.5    -- stage units from the middle of the screen to its top
+local STAGE_TITLE = 28
+
+-- which body part a section hangs on when the script does not say (AddSection Part = "...")
+local STAGE_PARTS = {
+    { "Right Arm", { "melee", "parry", "backstab", "sword", "stab" } },
+    { "Left Arm", { "weapon", "reload", "swap", "loadout", "gun", "ammo", "bullet", "supply" } },
+    { "Right Leg", { "movement", "speed", "walk", "fly", "noclip", "fall" } },
+    { "Left Leg", { "trap", "dynamite", "build", "repair", "rock" } },
+    { "Head", { "aim", "trigger", "esp", "radar", "zoom", "scope", "camera", "crosshair", "emote" } },
+}
+-- the same parts as spots on a 5 unit tall body: x, y from its middle, and the R15 name
+local STAGE_SPOTS = {
+    Head = { 0, 1.5, "Head" },
+    Torso = { 0, 0, "UpperTorso" },
+    ["Right Arm"] = { 1.5, 0, "RightUpperArm" },
+    ["Left Arm"] = { -1.5, 0, "LeftUpperArm" },
+    ["Right Leg"] = { 0.5, -2, "RightUpperLeg" },
+    ["Left Leg"] = { -0.5, -2, "LeftUpperLeg" },
+}
+
+local function stagePartFor(name)
+    local low = string.lower(name)
+    for _, e in ipairs(STAGE_PARTS) do
+        for _, word in ipairs(e[2]) do
+            if low:find(word, 1, true) then return e[1] end
+        end
+    end
+    return "Torso"
+end
+
+local function makeStage(ctx)
+    local window, gui, overlay, connect = ctx.window, ctx.gui, ctx.overlay, ctx.connect
+    local Stage = { on = false, open = false, panels = {}, k = 0, query = "", vis = 0 }
+    local host = gui.Parent
+    if host and host:IsA("LayerCollector") then host = host.Parent end
+
+    local cam, vw, vh, tanHalf, depth, fitK, px = nil, 1280, 720, 1, 7, 1, 60
+    local layer, view, viewCam, model, pairsOf, dimFx, modal
+    local clock, tick, seq, dirty, yaw = 0, 0, 0, true, 0
+    local holoTan = math.tan(math.rad(15))
+    local bodyAt, bodyUnit, realBody = V2(0, 0), 1, false
+    local navScroll, navList, navPanel, navSearch
+    local WHITE = Color3.new(1, 1, 1)
+
+    -- screen pixels <-> stage units (0,0 = middle of the screen, y up)
+    local function toUnits(p) return V2((p.X - vw / 2) / px, (vh / 2 - p.Y) / px) end
+    local function toPixels(u) return V2(vw / 2 + u.X * px, vh / 2 - u.Y * px) end
+    local function mouseUnits() return toUnits(UIS:GetMouseLocation()) end
+    local function look(c, k) return THEME.accent:Lerp(c, k) end
+
+    ------------------------------------------------------------------ your body
+    local function dropModel()
+        if model then model:Destroy() end
+        model, pairsOf = nil, nil
+    end
+    local function loadModel()
+        dropModel()
+        local char = LP and LP.Character
+        local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+        if not (view and rootPart) then return end
+        local old = char.Archivable
+        char.Archivable = true
+        local ok, clone = pcall(function() return char:Clone() end)
+        char.Archivable = old
+        if not ok or not clone then return end
+        -- both trees come out in the same order, so walking them side by side pairs each part with its copy
+        local list = {}
+        local function walk(a, b)
+            local ka, kb = a:GetChildren(), b:GetChildren()
+            local j = 1
+            for _, x in ipairs(ka) do
+                local y = kb[j]
+                if y and y.Name == x.Name and y.ClassName == x.ClassName then
+                    j = j + 1
+                    if x:IsA("BasePart") then list[#list + 1] = { from = x, to = y } end
+                    walk(x, y)
+                end
+            end
+        end
+        walk(char, clone)
+        for _, d in ipairs(clone:GetDescendants()) do
+            if d:IsA("LuaSourceContainer") or d:IsA("Sound") or d:IsA("ParticleEmitter") or d:IsA("LayerCollector")
+                or d:IsA("JointInstance") or d:IsA("WeldConstraint") then
+                d:Destroy()
+            elseif d:IsA("BasePart") then
+                d.Anchored, d.CanCollide = true, false
+            end
+        end
+        local hum = clone:FindFirstChildOfClass("Humanoid")
+        if hum then
+            pcall(function()
+                hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                hum.PlatformStand = true
+            end)
+        end
+        clone.Parent = view
+        model, pairsOf = clone, list
+    end
+
+    -- where the body is drawn right now, in stage units
+    local function placeBody()
+        local char = LP and LP.Character
+        local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+        realBody = false
+        if rootPart and THEME.stage ~= "Hologram" then
+            local rel = cam.CFrame:PointToObjectSpace(rootPart.Position)
+            local far = -rel.Z
+            if far > (THEME.stage == "Auto" and 5 or 2.5) then
+                realBody = true
+                bodyUnit = depth / far
+                bodyAt = V2(rel.X, rel.Y) * (depth / far)
+            end
+        end
+        view.Visible = not realBody
+        if realBody or not rootPart then
+            if not rootPart then bodyAt, bodyUnit = V2(0, 0), 1 end
+            return
+        end
+        bodyAt, bodyUnit = V2(0, 0), fitK
+        if not model then return end
+        -- the copy stands upright in front of its own narrow camera and copies every joint of the real one
+        local base = rootPart.CFrame:Inverse()
+        for _, e in ipairs(pairsOf) do
+            if e.from.Parent and e.to.Parent then e.to.CFrame = base * e.from.CFrame end
+        end
+        local dist = STAGE_HALF / fitK / holoTan
+        local a = math.pi + yaw
+        local dir = Vector3.new(math.sin(a), 0.05, math.cos(a))
+        viewCam.CFrame = CFrame.lookAt(dir * dist, Vector3.new(0, 0, 0))
+    end
+
+    -- the spot on the body a window's line ends at. Arms and legs use the one on the window's own side,
+    -- so a line never runs across the body
+    local function bodyPoint(panel)
+        local spot = STAGE_SPOTS[panel.bodyPart] or STAGE_SPOTS.Torso
+        local side = panel.x < 0 and -1 or 1
+        local limb = panel.bodyPart:match("^%a+ (%a+)$")
+        if panel.bodyPart == "Head" and panel.y < -0.5 * fitK then
+            -- a low window reaches the arm instead, the line to the head would cross it
+            spot, limb = STAGE_SPOTS["Right Arm"], "Arm"
+        end
+        local at
+        if realBody then
+            local char = LP.Character
+            for _, name in ipairs(limb and { "Right " .. limb, "Left " .. limb } or { panel.bodyPart }) do
+                local part = char and (char:FindFirstChild(name) or char:FindFirstChild(STAGE_SPOTS[name][3]))
+                if part and part:IsA("BasePart") then
+                    local rel = cam.CFrame:PointToObjectSpace(part.Position)
+                    if rel.Z < -0.5 then
+                        local here = V2(rel.X, rel.Y) * (depth / -rel.Z)
+                        if not at or here.X * side > at.X * side then at = here end
+                    end
+                end
+            end
+        end
+        if not at then
+            at = bodyAt + V2(side * math.abs(spot[1]) * math.abs(math.cos(yaw)), spot[2]) * bodyUnit
+        end
+        return at + V2(side * (panel.bodyPart == "Torso" and 1.15 or 0.7) * bodyUnit, 0)
+    end
+
+    ------------------------------------------------------------------ windows
+    local function glyph(parent, list)
+        for _, b in ipairs(list) do
+            mk("Frame", {
+                AnchorPoint = V2(0.5, 0.5), Position = OFF(b[1], b[2]), Size = OFF(b[3], b[4]), Rotation = b[5] or 0,
+                BorderSizePixel = 0, BackgroundColor3 = WHITE,
+            }, parent)
+        end
+    end
+
+    local function newPanel(o)
+        seq = seq + 1
+        local p = {
+            title = o.Title, w = o.W, h = STAGE_TITLE + 8, k = 0, born = o.Delay or 0, x = o.X or 0, y = 0, z = 0, want = 1,
+            bodyPart = o.Part or "Torso", n = seq, sec = o.Sec, tab = o.Tab, nav = o.Nav,
+        }
+        p.part = mk("Part", {
+            Name = "ImperiumPanel", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
+            Transparency = 1, Size = Vector3.new(1, 1, 0.05),
+        })
+        p.part.Parent = cam
+        p.gui = mk("SurfaceGui", {
+            Name = "ImperiumPanel", Adornee = p.part, Face = Enum.NormalId.Front, AlwaysOnTop = true, LightInfluence = 0,
+            SizingMode = Enum.SurfaceGuiSizingMode.FixedSize, CanvasSize = V2(p.w * STAGE_RES, p.h * STAGE_RES),
+            ClipsDescendants = true, ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Active = true, MaxDistance = 1000,
+        })
+        p.gui.Parent = host
+        surfacePanels[p.gui] = p
+        p.canvas = V2(p.w * STAGE_RES, p.h * STAGE_RES)
+
+        local holder = mk("Frame", { Size = OFF(p.w, p.h), BackgroundTransparency = 1 }, p.gui)
+        mk("UIScale", { Scale = STAGE_RES }, holder)
+        p.holder = holder
+        for i = 1, 3 do
+            local g = mk("Frame", { Position = OFF(4 - i, 4 - i), Size = U2(1, i * 2 - 8, 1, i * 2 - 8), BackgroundTransparency = 1 }, holder)
+            local s = mk("UIStroke", { Thickness = 1, Transparency = 0.4 + i * 0.16, LineJoinMode = Enum.LineJoinMode.Miter }, g)
+            reg(s, function(x) x.Color = THEME.accent end)
+        end
+        local body = mk("Frame", { Position = OFF(4, 4), Size = U2(1, -8, 1, -8), BorderSizePixel = 0, ClipsDescendants = true, Active = true }, holder)
+        local bodyGrad = mk("UIGradient", { Rotation = 60 }, body)
+        local edge = mk("UIStroke", { Thickness = 1.5, LineJoinMode = Enum.LineJoinMode.Miter, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, body)
+        local shine = {}
+        for i, s in ipairs({ { 0.62, 70, 0.95 }, { 0.86, 26, 0.965 } }) do
+            shine[i] = mk("Frame", {
+                AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(s[1], 0.5), Size = OFF(s[2], 1200), Rotation = 34,
+                BorderSizePixel = 0, BackgroundColor3 = WHITE, BackgroundTransparency = s[3],
+            }, body)
+        end
+        local bar = mk("Frame", { Size = U2(1, 0, 0, STAGE_TITLE), BorderSizePixel = 0, Active = true, BackgroundColor3 = WHITE, ZIndex = 2 }, body)
+        local barGrad = mk("UIGradient", {}, bar)
+        local barLine = mk("Frame", { Position = U2(0, 0, 1, -1), Size = U2(1, 0, 0, 1), BorderSizePixel = 0, BackgroundTransparency = 0.35 }, bar)
+        local mark = mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = OFF(16, 14), Size = OFF(12, 12), Rotation = 14, BorderSizePixel = 0, BackgroundColor3 = WHITE }, bar)
+        local hole = mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = OFF(4, 4), BorderSizePixel = 0 }, mark)
+        local title = mk("TextLabel", {
+            Position = OFF(32, 0), Size = U2(1, -108, 1, 0), BackgroundTransparency = 1, Font = FONT, TextSize = #o.Title > 16 and 12 or 14, Text = o.Title,
+            TextColor3 = WHITE, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        }, bar)
+        weight(title, Enum.FontWeight.Medium)
+        reg(body, function(x)
+            local a = THEME.accent
+            x.BackgroundColor3 = WHITE
+            x.BackgroundTransparency = THEME.mode == "solid" and 0 or 0.1
+            bodyGrad.Color = ColorSequence.new(THEME.bg:Lerp(a, 0.05), THEME.panel:Lerp(a, 0.2))
+            edge.Color = a:Lerp(WHITE, 0.25)
+            barGrad.Color = ColorSequence.new(a:Lerp(BLACK, 0.72), a:Lerp(BLACK, 0.42))
+            barLine.BackgroundColor3 = a
+            hole.BackgroundColor3 = a:Lerp(BLACK, 0.65)
+        end)
+
+        local function barButton(right, red, marks, tipText, cb)
+            local b = mk("TextButton", {
+                Position = U2(1, right, 0, 4), Size = OFF(20, 20), Text = "", AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 3,
+            }, bar)
+            local s = mk("UIStroke", { Thickness = 1, LineJoinMode = Enum.LineJoinMode.Miter, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
+            local function paint(hover)
+                local base = red and Color3.fromRGB(176, 42, 48) or look(BLACK, 0.55)
+                b.BackgroundColor3 = hover and base:Lerp(WHITE, 0.25) or base
+                s.Color = red and Color3.fromRGB(240, 120, 120) or look(WHITE, 0.2)
+            end
+            reg(b, function() paint(false) end)
+            glyph(b, marks)
+            b.MouseEnter:Connect(function() paint(true) end)
+            b.MouseLeave:Connect(function() paint(false) end)
+            b.MouseButton1Click:Connect(function() ctx.playSound("Click"); cb() end)
+            ctx.tooltip(b, tipText)
+        end
+        barButton(-72, false, { { 10, 10, 9, 1 } }, "Shrink to the title bar", function() p.mini = not p.mini; p.big = false end)
+        barButton(-48, false, { { 10, 6, 9, 1 }, { 10, 14, 9, 1 }, { 6, 10, 1, 9 }, { 14, 10, 1, 9 } }, "Make it bigger", function()
+            p.big, p.mini = not p.big, false
+        end)
+        barButton(-24, true, { { 10, 10, 12, 1, 45 }, { 10, 10, 12, 1, -45 } }, o.Nav and "Close the menu" or "Close this window", function()
+            if o.Nav then window:SetOpen(false) else Stage.close(p) end
+        end)
+        bar.InputBegan:Connect(function(i)
+            if isPress(i) then
+                local m = mouseUnits()
+                Stage.drag = { p = p, dx = p.x - m.X, dy = p.y - m.Y }
+                Stage.front(p)
+                window:ClosePopup()
+            end
+        end)
+
+        p.scroll = mk("ScrollingFrame", {
+            Position = OFF(0, STAGE_TITLE), Size = U2(1, 0, 1, -STAGE_TITLE), BackgroundTransparency = 1, BorderSizePixel = 0,
+            ScrollBarThickness = 3, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 2,
+            ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
+        }, body)
+        reg(p.scroll, function(x) x.ScrollBarImageColor3 = THEME.accent end)
+        mk("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8) }, p.scroll)
+        p.scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function() window:ClosePopup() end)
+
+        -- the line to the body: a flat piece, a slanted piece and a square at both ends
+        local function piece(th, tr)
+            local f = mk("Frame", { AnchorPoint = V2(0.5, 0.5), BorderSizePixel = 0, Size = OFF(0, th), BackgroundTransparency = tr }, layer)
+            reg(f, function(x) x.BackgroundColor3 = THEME.accent:Lerp(WHITE, 0.2) end)
+            return f
+        end
+        p.line = { piece(5, 0.86), piece(5, 0.86), piece(1.5, 0.05), piece(1.5, 0.05), piece(8, 0), piece(8, 0) }
+
+        Stage.panels[#Stage.panels + 1] = p
+        if o.Sec then
+            o.Sec.frame.Parent = p.scroll
+            o.Sec.head.Visible = false      -- the title bar already says it
+            o.Sec.panel = p
+        end
+        return p
+    end
+
+    local function destroyPanel(p)
+        local at = table.find(Stage.panels, p)
+        if at then table.remove(Stage.panels, at) end
+        if Stage.drag and Stage.drag.p == p then Stage.drag = nil end
+        if p.sec then
+            p.sec.frame.Parent = p.sec.home
+            p.sec.head.Visible = true
+            p.sec.panel = nil
+        end
+        surfacePanels[p.gui] = nil
+        for _, f in ipairs(p.line) do f:Destroy() end
+        p.gui:Destroy()
+        p.part:Destroy()
+        dirty = true
+    end
+    function Stage.close(p)
+        if p.sec and p.sec.panel ~= p then return end
+        window:ClosePopup()
+        p.want = 0
+        p.gone = true
+        dirty = true
+    end
+    function Stage.front(p)
+        for _, q in ipairs(Stage.panels) do q.z = math.max(0, q.z - 0.02) end
+        p.z = 0.12
+    end
+
+    -- free space for section windows: one under the menu, two on the right. Moved windows don't count
+    local function docked(col)
+        local list = {}
+        for _, p in ipairs(Stage.panels) do
+            if not p.free and not p.gone and p.col == col then list[#list + 1] = p end
+        end
+        table.sort(list, function(a, b) return a.n < b.n end)
+        return list
+    end
+    function Stage.openSection(tab, sec, delay)
+        if sec.panel then
+            if not sec.panel.gone then return Stage.front(sec.panel) end
+            destroyPanel(sec.panel)
+        end
+        local col
+        if #docked(1) < 2 then col = 1 elseif #docked(-1) < 2 then col = -1 end
+        if not col then
+            local oldest
+            for _, c in ipairs({ 1, -1 }) do
+                for _, q in ipairs(docked(c)) do
+                    if not q.nav and (not oldest or q.n < oldest.n) then oldest = q end
+                end
+            end
+            if not oldest then return end
+            col = oldest.col
+            Stage.close(oldest)
+        end
+        local p = newPanel({ Title = sec.title, W = 300, Sec = sec, Tab = tab, Part = sec.part or stagePartFor(sec.title), X = col, Delay = delay })
+        p.col = col
+        dirty = true
+        return p
+    end
+    function Stage.selectTab(tab)
+        Stage.tab = tab
+        dirty = true
+        for _, p in ipairs(Stage.panels) do
+            if not p.nav and not p.free and p.tab ~= tab then Stage.close(p) end
+        end
+        Stage.auto = { tab = tab, left = 3, done = {} }
+        Stage.fill()
+    end
+    -- the first three sections of a tab open by themselves, also when the script adds them later
+    function Stage.fill()
+        local a = Stage.auto
+        if not a then return end
+        for _, sec in ipairs(a.tab.sections) do
+            if a.left <= 0 then break end
+            if not a.done[sec] and #sec.items > 0 then
+                ctx.refresh(sec, "")
+                a.done[sec] = true
+                if sec.shown then
+                    a.left = a.left - 1
+                    Stage.openSection(a.tab, sec, (3 - a.left) * 0.07)
+                end
+            end
+        end
+        if a.left <= 0 then Stage.auto = nil end
+    end
+
+    ------------------------------------------------------------------ the menu window
+    local function navRow(order, h, str, on, indent, cb)
+        local b = mk("TextButton", {
+            Size = U2(1, 0, 0, h), LayoutOrder = order, Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+            BackgroundColor3 = THEME.accent, BackgroundTransparency = on and 0.72 or 1,
+        }, navList)
+        local l = mk("TextLabel", {
+            Position = OFF(indent, 0), Size = U2(1, -indent - 22, 1, 0), BackgroundTransparency = 1, Font = FONT, TextSize = indent > 30 and 12 or 14,
+            Text = str, TextColor3 = (on or indent <= 30) and THEME.text or THEME.subtext,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        }, b)
+        if CUSTOM_FACE then l.FontFace = CUSTOM_FACE end
+        b.MouseEnter:Connect(function() if not on then b.BackgroundTransparency = 0.88 end end)
+        b.MouseLeave:Connect(function() if not on then b.BackgroundTransparency = 1 end end)
+        b.MouseButton1Click:Connect(function() ctx.playSound("Click"); cb() end)
+        return b
+    end
+    local function buildNav()
+        for _, c in ipairs(navList:GetChildren()) do
+            if c:IsA("GuiButton") then c:Destroy() end
+        end
+        local order = 0
+        local function sectionRow(tab, sec, showTab)
+            order = order + 1
+            local on = sec.panel ~= nil and not sec.panel.gone
+            local b = navRow(order, 22, showTab and (sec.title .. "  (" .. tab.Name .. ")") or sec.title, false, 34, function()
+                Stage.auto = nil
+                if sec.panel and not sec.panel.gone then Stage.close(sec.panel) else Stage.openSection(tab, sec) end
+            end)
+            local d = mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = U2(0, 22, 0.5, 0), Size = OFF(7, 7), BorderSizePixel = 0, BackgroundColor3 = THEME.accent, BackgroundTransparency = on and 0 or 1 }, b)
+            mk("UIStroke", { Thickness = 1, Color = THEME.accent, Transparency = on and 0 or 0.5, LineJoinMode = Enum.LineJoinMode.Miter }, d)
+            b.Name = "Section"
+        end
+        local all = {}
+        for _, t in ipairs(window.tabs) do all[#all + 1] = t end
+        if window.SettingsTab then all[#all + 1] = window.SettingsTab end
+        if Stage.query ~= "" then
+            for _, t in ipairs(all) do
+                for _, sec in ipairs(t.sections) do
+                    local hit = sec.name:find(Stage.query, 1, true) ~= nil
+                    for _, it in ipairs(sec.items) do hit = hit or it.name:find(Stage.query, 1, true) ~= nil end
+                    if hit then sectionRow(t, sec, true) end
+                end
+            end
+            return
+        end
+        for _, t in ipairs(all) do
+            order = order + 1
+            local on = Stage.tab == t
+            local b = navRow(order, 34, t.Internal and "UI settings" or t.Name, on, 14, function()
+                if t.Internal then window:OpenSettings() else t.Select() end
+            end)
+            if on then
+                mk("UIStroke", { Thickness = 1.5, Color = look(WHITE, 0.25), LineJoinMode = Enum.LineJoinMode.Miter, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
+            end
+            local c = mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = U2(1, -16, 0.5, 0), Size = OFF(12, 12), Rotation = on and 90 or 0, BackgroundTransparency = 1 }, b)
+            mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = OFF(6, 3.6), Size = OFF(8, 1.6), Rotation = 45, BorderSizePixel = 0, BackgroundColor3 = THEME.text }, c)
+            mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = OFF(6, 8.4), Size = OFF(8, 1.6), Rotation = -45, BorderSizePixel = 0, BackgroundColor3 = THEME.text }, c)
+            if on then
+                for _, sec in ipairs(t.sections) do
+                    if sec.shown then sectionRow(t, sec, false) end
+                end
+            end
+        end
+    end
+    local function makeNav()
+        navPanel = newPanel({ Title = ctx.title(), W = 250, Nav = true, Part = "Head", X = -1 })
+        navPanel.col = -1
+        navScroll = navPanel.scroll
+        navList = mk("Frame", { Size = U2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, navScroll)
+        mk("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 9) }, navList)
+        mk("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, navList)
+        navSearch = mk("TextBox", {
+            Size = U2(1, 0, 0, 22), LayoutOrder = -1, BorderSizePixel = 0, Font = FONT, TextSize = 12, Text = Stage.query, PlaceholderText = "Search...",
+            ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left,
+        }, navList)
+        mk("UIPadding", { PaddingLeft = UDim.new(0, 8) }, navSearch)
+        reg(navSearch, function(x)
+            x.BackgroundColor3, x.BackgroundTransparency = THEME.box, 0.35
+            x.TextColor3, x.PlaceholderColor3 = THEME.text, THEME.subtext
+            dirty = true
+        end)
+        navSearch:GetPropertyChangedSignal("Text"):Connect(function()
+            Stage.query = string.lower((navSearch.Text:gsub("^%s+", ""):gsub("%s+$", "")))
+            dirty = true
+        end)
+    end
+
+    ------------------------------------------------------------------ every frame
+    local function line(f, a, b, th)
+        local d = b - a
+        f.Size = OFF(d.Magnitude, th)
+        f.Position = OFF((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+        f.Rotation = math.deg(math.atan2(d.Y, d.X))
+    end
+    local function layoutColumns()
+        local colX = math.min(6.1 * fitK, STAGE_HALF * vw / vh - 2.7 * fitK)
+        for _, col in ipairs({ -1, 1 }) do
+            local list = docked(col)
+            local room = (STAGE_HALF * 2 - 1.8) / fitK * STAGE_PPU - 24 * math.max(0, #list - 1)
+            local big
+            for _, p in ipairs(list) do if p.big then big = p end end
+            local small, need, count = 0, 0, 0
+            for _, p in ipairs(list) do
+                p.full = p.sec and (p.sec.frame.AbsoluteSize.Y / STAGE_RES + 16) or (p.nav and navList.AbsoluteSize.Y / STAGE_RES + 16) or 0
+                p.full = p.full + STAGE_TITLE + 8
+                if p.mini or (big and big ~= p) then p.goal = STAGE_TITLE + 8; small = small + p.goal
+                else need = need + p.full; count = count + 1 end
+            end
+            local left = room - small
+            for _, p in ipairs(list) do
+                if not (p.mini or (big and big ~= p)) then
+                    -- a short window gives its spare room to the long one
+                    local fair = left / count
+                    p.goal = math.min(p.full, math.max(fair, left - (need - p.full)), 500)
+                end
+            end
+            local total = 24 * math.max(0, #list - 1)
+            for _, p in ipairs(list) do total = total + p.goal end
+            local y = total / STAGE_PPU * fitK / 2
+            for _, p in ipairs(list) do
+                local h = p.goal / STAGE_PPU * fitK
+                p.tx, p.ty = col * colX, y - h / 2
+                y = y - h - 24 / STAGE_PPU * fitK
+            end
+        end
+        for _, p in ipairs(Stage.panels) do
+            if p.free then
+                p.full = p.sec and (p.sec.frame.AbsoluteSize.Y / STAGE_RES + 16 + STAGE_TITLE + 8) or (p.nav and navList.AbsoluteSize.Y / STAGE_RES + 16 + STAGE_TITLE + 8) or p.h
+                p.goal = p.mini and STAGE_TITLE + 8 or math.min(p.full, p.big and 500 or 330)
+            end
+        end
+    end
+
+    local function step(dt)
+        cam = workspace.CurrentCamera
+        if not cam then return end
+        clock, tick = clock + dt, tick + dt
+        local goal = Stage.open and 1 or 0
+        Stage.vis = Stage.vis + (goal - Stage.vis) * math.min(1, dt * 9)
+        if goal == 0 and Stage.vis < 0.02 then return Stage.sleep() end
+
+        local vp = cam.ViewportSize
+        vw, vh = math.max(vp.X, 1), math.max(vp.Y, 1)
+        tanHalf = math.tan(math.rad(cam.FieldOfView) / 2)
+        depth = STAGE_HALF / tanHalf
+        px = vh / 2 / STAGE_HALF
+        fitK = math.min(1, STAGE_HALF * vw / vh / 8.9)
+
+        placeBody()
+        view.ImageTransparency = 1 - Stage.vis
+        dimFx.Brightness = -(tonumber(THEME.dim) or 0.45) * 0.5 * Stage.vis
+        dimFx.Saturation = -0.35 * Stage.vis
+
+        if tick >= 0.1 then
+            tick = 0
+            for _, p in ipairs(Stage.panels) do
+                if p.sec then ctx.refresh(p.sec, "") end
+            end
+            local sum = 0
+            for i, t in ipairs(window.tabs) do sum = sum + #t.sections * i + 100 end
+            if sum ~= Stage.sum then Stage.sum, dirty = sum, true end
+            Stage.fill()
+        end
+        if dirty then dirty = false; buildNav() end
+        layoutColumns()
+
+        if Stage.drag then
+            local d, m = Stage.drag, mouseUnits()
+            local x, y = d.p.x, d.p.y
+            if d.p.free or math.abs(m.X + d.dx - x) + math.abs(m.Y + d.dy - y) > 0.15 then
+                local hx = STAGE_HALF * vw / vh
+                d.p.free, d.p.tx, d.p.ty = true, math.clamp(m.X + d.dx, -hx, hx), math.clamp(m.Y + d.dy, -STAGE_HALF, STAGE_HALF)
+                d.p.x, d.p.y = d.p.tx, d.p.ty
+            end
+        end
+        if Stage.spin then yaw = Stage.spin.yaw + (UIS:GetMouseLocation().X - Stage.spin.x) * 0.01 end
+
+        -- the whole stage leans a little with the mouse
+        local mu = Stage.drag and V2(0, 0) or mouseUnits()
+        local lean = THEME.performance and 0 or 0.012 * depth / 7.85
+        local base = cam.CFrame
+        local snap = THEME.performance and 1 or math.min(1, dt * 12)
+        for i = #Stage.panels, 1, -1 do
+            local p = Stage.panels[i]
+            p.born = p.born - dt
+            local want = (Stage.open and p.born <= 0) and p.want or 0
+            p.k = p.k + (want - p.k) * (THEME.performance and 1 or math.min(1, dt * (want == 1 and 9 or 14)))
+            if p.gone and p.k < 0.03 then
+                destroyPanel(p)
+            else
+                if not p.placed then p.placed, p.x, p.y, p.h = true, p.tx or 0, p.ty or 0, p.goal or p.h end
+                p.x, p.y = p.x + ((p.tx or p.x) - p.x) * snap, p.y + ((p.ty or p.y) - p.y) * snap
+                p.h = p.h + ((p.goal or p.h) - p.h) * snap
+                if math.abs((p.goal or p.h) - p.h) < 0.5 then p.h = p.goal or p.h end
+                local ch = math.floor(p.h * STAGE_RES + 0.5)
+                if ch ~= p.canvas.Y then
+                    p.canvas = V2(p.w * STAGE_RES, ch)
+                    p.gui.CanvasSize = p.canvas
+                    p.holder.Size = OFF(p.w, ch / STAGE_RES)
+                end
+                local hidden = p.sec ~= nil and p.sec.shown == false
+                local show = p.k > 0.02 and not hidden
+                p.gui.Enabled = show
+
+                -- it grows out of the body and flies to its place
+                local from = bodyPoint(p)
+                local k = p.k
+                local size = 0.05 + 0.95 * k
+                local at = from:Lerp(V2(p.x, p.y), k)
+                if not (THEME.performance or Stage.drag) then at = at + V2(0, math.sin(clock * 1.1 + p.n) * 0.035) end
+                local wide, tall = p.w / STAGE_PPU * fitK * size, p.h / STAGE_PPU * fitK * size
+                p.part.Size = Vector3.new(wide, tall, 0.05)
+                local side = math.clamp(p.x / (6 * fitK), -1, 1)
+                local turn = -side * math.asin(math.min(0.5, 0.2 * depth / 7.85)) - mu.X * lean * 0.6
+                local tip = -mu.Y * lean
+                p.part.CFrame = base * CFrame.new(at.X, at.Y, -depth + p.z) * CFrame.Angles(tip, math.pi + turn, 0)
+                if p.part.Parent ~= cam then p.part.Parent = cam end
+
+                local L = p.line
+                local tie = show and not p.nav
+                for _, f in ipairs(L) do f.Visible = tie end
+                if tie then
+                    local s = at.X < from.X and 1 or -1
+                    local yv = tall / 2 - math.min(tall / 2, 1.1 * fitK * size)
+                    -- the real edge of the tilted window, so the line really touches it
+                    local w3 = p.part.CFrame * Vector3.new(-s * wide / 2, yv, 0)
+                    local rel = base:PointToObjectSpace(w3)
+                    local edgeAt = V2(rel.X, rel.Y) * (depth / math.max(-rel.Z, 0.05))
+                    local a, c = toPixels(edgeAt), toPixels(from)
+                    local gap = math.abs(c.X - a.X)
+                    local mid = V2(a.X + s * math.min(gap * 0.45, 60), a.Y)
+                    if (from.X - edgeAt.X) * s < 0 then mid = a end
+                    line(L[1], a, mid, 5); line(L[2], mid, c, 5)
+                    line(L[3], a, mid, 1.5); line(L[4], mid, c, 1.5)
+                    L[5].Position, L[6].Position = OFF(a.X, a.Y), OFF(c.X, c.Y)
+                    L[5].Size, L[6].Size = OFF(8, 8), OFF(8, 8)
+                end
+            end
+        end
+        ctx.followPopup()
+    end
+
+    ------------------------------------------------------------------ on and off
+    local bound = "ImperiumStage" .. tostring(math.random(1, 1e6))
+    local awake = false
+    function Stage.sleep()
+        if awake then
+            awake = false
+            pcall(function() RunService:UnbindFromRenderStep(bound) end)
+        end
+        for i = #Stage.panels, 1, -1 do
+            if Stage.panels[i].gone then destroyPanel(Stage.panels[i]) end
+        end
+        for _, p in ipairs(Stage.panels) do
+            p.gui.Enabled = false
+            p.part.Parent = nil
+            p.k = 0
+            for _, f in ipairs(p.line) do f.Visible = false end
+        end
+        if layer then layer.Visible = false end
+        if dimFx then dimFx.Parent = nil end
+        dropModel()
+    end
+    local function wake()
+        cam = workspace.CurrentCamera
+        layer.Visible = true
+        dimFx.Parent = cam
+        loadModel()
+        local n = 0
+        for _, p in ipairs(Stage.panels) do p.born = n * 0.06; n = n + 1 end
+        if not awake then
+            awake = true
+            RunService:BindToRenderStep(bound, Enum.RenderPriority.Last.Value, function(dt)
+                local ok, err = pcall(step, dt)
+                if not ok and Stage.err ~= err then
+                    Stage.err = err
+                    warn("[ImperiumUI] 3D layout error: " .. tostring(err))
+                end
+            end)
+        end
+    end
+    function Stage.show(want)
+        if Stage.open == want and awake == want then return end
+        Stage.open = want
+        modal.Visible = want
+        overlay.Visible = want or overlay.Visible
+        ctx.floats(not want)
+        if want then wake() else Stage.drag, Stage.spin = nil, nil; window:ClosePopup() end
+    end
+
+    function Stage.enable(want)
+        if want == Stage.on then return end
+        Stage.on = want
+        window:ClosePopup()
+        if want then
+            cam = workspace.CurrentCamera
+            layer = mk("Frame", { Name = "Stage", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0, Visible = false }, gui)
+            view = mk("ViewportFrame", {
+                Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ImageTransparency = 1, ZIndex = 1,
+                Ambient = Color3.fromRGB(150, 155, 165), LightColor = Color3.fromRGB(255, 255, 255), LightDirection = Vector3.new(-0.6, -1, 0.5),
+            }, layer)
+            viewCam = Instance.new("Camera")
+            viewCam.FieldOfView = 30
+            viewCam.Parent = view
+            view.CurrentCamera = viewCam
+            local grab = mk("TextButton", {
+                AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.13, 0.46), BackgroundTransparency = 1,
+                Text = "", AutoButtonColor = false,
+            }, view)
+            grab.InputBegan:Connect(function(i)
+                if isPress(i) then Stage.spin = { x = UIS:GetMouseLocation().X, yaw = yaw } end
+            end)
+            modal = mk("TextButton", { Size = OFF(0, 0), BackgroundTransparency = 1, Text = "", Modal = true, Visible = false }, gui)
+            dimFx = mk("ColorCorrectionEffect", { Name = "ImperiumDim", Enabled = true })
+            makeNav()
+            local t = window.current or window.tabs[1]
+            if t then Stage.selectTab(t) end
+        else
+            Stage.open = false
+            ctx.floats(true)
+            Stage.sleep()
+            for i = #Stage.panels, 1, -1 do destroyPanel(Stage.panels[i]) end
+            layer:Destroy(); modal:Destroy(); dimFx:Destroy()
+            layer, view, viewCam, modal, dimFx, navPanel = nil, nil, nil, nil, nil, nil
+        end
+    end
+    function Stage.dirty() dirty = true end
+    function Stage.destroy() if Stage.on then Stage.enable(false) end end
+
+    connect(UIS.InputEnded, function(i)
+        if isPress(i) then Stage.drag, Stage.spin = nil, nil end
+    end)
+    if LP then
+        connect(LP.CharacterAdded, function()
+            task.wait(1)
+            if Stage.on and awake then loadModel() end
+        end)
+    end
+    return Stage
+end
+
 function UI.newWindow(opts)
     opts = opts or {}
     if opts.Mode and MODES[opts.Mode] then THEME.mode = opts.Mode end
@@ -1197,7 +1964,8 @@ function UI.newWindow(opts)
     if opts.Watermark ~= nil then THEME.watermark = opts.Watermark end
     if opts.KeybindList ~= nil then THEME.keybindList = opts.KeybindList end
     if tonumber(opts.Opacity) then THEME.opacity = math.clamp(opts.Opacity, 0.2, 1) end
-    if opts.Layout == "Split" or opts.Layout == "Top" then THEME.layout = opts.Layout end
+    if opts.Layout == "Split" or opts.Layout == "Top" or opts.Layout == "Character" then THEME.layout = opts.Layout end
+    if table.find(STAGE_WHO, opts.Body) then THEME.stage = opts.Body end
     if opts.ThreeD ~= nil then THEME.threeD = opts.ThreeD and true or false end
     if tonumber(opts.Dim) then THEME.dim = math.clamp(opts.Dim, 0, 0.9) end
     WIN_W = THEME.layout == "Split" and BASE_W + SIDE_W or BASE_W
@@ -1215,12 +1983,13 @@ function UI.newWindow(opts)
         hit.InputBegan:Connect(function(i)
             if isPress(i) then
                 active = true
-                if onStart then onStart(pos(i)) end
-                onMove(pos(i))
+                local at = spotOn(hit, i, true)
+                if onStart then onStart(at) end
+                onMove(at)
             end
         end)
         connect(UIS.InputChanged, function(i)
-            if active and isMove(i) then onMove(pos(i)) end
+            if active and isMove(i) then onMove(spotOn(hit, i)) end
         end)
         connect(UIS.InputEnded, function(i)
             if active and isPress(i) then
@@ -1268,6 +2037,9 @@ function UI.newWindow(opts)
 
     local scale = 1
     local popupScales = {}
+    local stage = nil
+    local function scaleOf(obj) return panelOf(obj) and STAGE_RES or math.max(scale, 0.01) end
+    local function showing() return root.Visible or (stage ~= nil and stage.on and stage.open) end
     local function fit()
         local vp = gui.AbsoluteSize
         if vp.X <= 0 or vp.Y <= 0 then return end
@@ -1317,7 +2089,7 @@ function UI.newWindow(opts)
     }, depth)
 
     local function dimGoal()
-        if THEME.threeD and open then return 1 - math.clamp(tonumber(THEME.dim) or 0.45, 0, 0.9) end
+        if THEME.threeD and open and THEME.layout ~= "Character" then return 1 - math.clamp(tonumber(THEME.dim) or 0.45, 0, 0.9) end
         return 1
     end
     local function apply3D()
@@ -1362,7 +2134,7 @@ function UI.newWindow(opts)
 
     local function ripple(obj, p)
         if THEME.performance or not THEME.ripple then return end
-        local ap, sc = obj.AbsolutePosition, math.max(scale, 0.01)
+        local ap, sc = obj.AbsolutePosition, scaleOf(obj)
         local size = math.max(obj.AbsoluteSize.X, obj.AbsoluteSize.Y) / sc * 2.2
         local c = mk("Frame", {
             AnchorPoint = V2(0.5, 0.5), Position = OFF((p.X - ap.X) / sc, (p.Y - ap.Y) / sc), Size = OFF(0, 0),
@@ -1377,7 +2149,7 @@ function UI.newWindow(opts)
         obj.ClipsDescendants = true
         obj.InputBegan:Connect(function(i)
             if isPress(i) then
-                ripple(obj, pos(i))
+                ripple(obj, spotOn(obj, i, true))
                 playSound(kind or "Click")
             end
         end)
@@ -1614,20 +2386,35 @@ function UI.newWindow(opts)
         stroke(f, "gold", 1)
         return f
     end
-    local function openPopup(frame, anchor, w, h, alignRight, onClose)
-        window:ClosePopup()
+    local function placePopup(frame, anchor, w, h, alignRight)
         local vp = overlay.AbsoluteSize
         local ov = overlay.AbsolutePosition
-        local a, s = anchor.AbsolutePosition - ov, anchor.AbsoluteSize
-        local pw, ph = w * scale, h * scale
+        local a, s, ps = anchor.AbsolutePosition, anchor.AbsoluteSize, scale
+        local panel = panelOf(anchor)
+        if panel then
+            local from, to = fromPanel(panel, a), fromPanel(panel, a + s)
+            ps = math.max((to.X - from.X) / math.max(s.X / STAGE_RES, 1), 0.3)
+            -- the window is tilted: go by the edge the list lines up with
+            local low = fromPanel(panel, a + (alignRight and s or V2(0, s.Y)))
+            local top = alignRight and fromPanel(panel, a + V2(s.X, 0)) or from
+            a, s = V2(from.X, top.Y), V2(to.X - from.X, low.Y - top.Y)
+        end
+        a = a - ov
+        local sizer = frame:FindFirstChildOfClass("UIScale")
+        if sizer then sizer.Scale = ps end
+        local pw, ph = w * ps, h * ps
         local x = alignRight and (a.X + s.X - pw) or a.X
         local y = a.Y + s.Y + 3
         if y + ph > vp.Y - 4 then y = a.Y - ph - 3 end
         x = math.clamp(x, 4, math.max(4, vp.X - pw - 4))
-        frame.Size = OFF(w, h)
         frame.Position = OFF(x, y)
+    end
+    local function openPopup(frame, anchor, w, h, alignRight, onClose)
+        window:ClosePopup()
+        placePopup(frame, anchor, w, h, alignRight)
+        frame.Size = OFF(w, h)
         frame.Visible = true
-        popup = { frame = frame, anchor = anchor, onClose = onClose }
+        popup = { frame = frame, anchor = anchor, onClose = onClose, place = function() placePopup(frame, anchor, w, h, alignRight) end }
     end
     connect(UIS.InputBegan, function(i)
         if popup and isPress(i) then
@@ -1663,6 +2450,12 @@ function UI.newWindow(opts)
         open = want
         animToken = animToken + 1
         local token = animToken
+        if stage and stage.on then
+            root.Visible, dim.Visible, sliding = false, false, false
+            overlay.Visible = want
+            stage.show(want)
+            return
+        end
         local threeD = THEME.threeD
         if want then
             root.Visible, overlay.Visible = true, true
@@ -1715,6 +2508,7 @@ function UI.newWindow(opts)
     function window:_hideNow()
         open = false
         root.Visible, overlay.Visible, dim.Visible = false, false, false
+        if stage and stage.on then stage.show(false) end
     end
     function window:IsOpen() return open end
     function window:SetTitle(t) title.Text = t end
@@ -1799,7 +2593,7 @@ function UI.newWindow(opts)
             tipToken = tipToken + 1
             local tk = tipToken
             task.delay(0.35, function()
-                if tk ~= tipToken or not root.Visible then return end
+                if tk ~= tipToken or not showing() then return end
                 local w = math.min(220, textWidth(str, 12) + 18)
                 local th = TextService:GetTextSize(str, 12, FONT, V2(w - 16, 1000)).Y
                 tip.Size = OFF(w, th + 10)
@@ -1945,7 +2739,8 @@ function UI.newWindow(opts)
     accentFill(wmBar)
     local wmText = text(wm, "", 12)
     wmText.Position, wmText.Size, wmText.AutomaticSize = OFF(12, 0), U2(0, 0, 1, 0), Enum.AutomaticSize.X
-    reg(wm, function(x) x.Visible = THEME.watermark and true or false end)
+    -- the two floating boxes would sit on top of the 3D windows, so they wait while those are open
+    reg(wm, function(x) x.Visible = THEME.watermark and not (stage and stage.on and stage.open) and true or false end)
     local frames, fpsT, fps, wmT = 0, 0, 60, 1
     connect(RunService.RenderStepped, function(dt)
         frames, fpsT, wmT = frames + 1, fpsT + dt, wmT + dt
@@ -1992,7 +2787,7 @@ function UI.newWindow(opts)
         end
     end
     reg(kbl, function(x)
-        x.Visible = THEME.keybindList and true or false
+        x.Visible = THEME.keybindList and not (stage and stage.on and stage.open) and true or false
         refreshKeybinds()
     end)
 
@@ -2279,7 +3074,8 @@ function UI.newWindow(opts)
         if t.watermark ~= nil then THEME.watermark = t.watermark and true or false end
         if t.keybindList ~= nil then THEME.keybindList = t.keybindList and true or false end
         if type(t.font) == "string" and table.find(FONT_NAMES, t.font) then THEME.font = t.font end
-        if t.layout == "Top" or t.layout == "Split" then THEME.layout = t.layout end
+        if t.layout == "Top" or t.layout == "Split" or t.layout == "Character" then THEME.layout = t.layout end
+        if table.find(STAGE_WHO, t.stage) then THEME.stage = t.stage end
         if tonumber(t.dim) then THEME.dim = math.clamp(tonumber(t.dim), 0, 0.9) end
         for _, key in ipairs({ "gradient", "sounds", "ripple", "performance", "console", "captureOutput", "threeD" }) do
             if t[key] ~= nil then THEME[key] = t[key] and true or false end
@@ -2320,9 +3116,8 @@ function UI.newWindow(opts)
         syncAppearance()
     end
     function window:SetLayout(name)
-        if name ~= "Split" and name ~= "Top" then return false end
-        THEME.layout = name
-        ApplyTheme()
+        if name ~= "Split" and name ~= "Top" and name ~= "Character" then return false end
+        window._pickLayout(name)
         syncAppearance()
         return true
     end
@@ -2339,6 +3134,7 @@ function UI.newWindow(opts)
         syncAppearance()
     end
     function window:Destroy()
+        if stage then pcall(stage.destroy) end
         for _, c in ipairs(window.conns) do pcall(function() c:Disconnect() end) end
         gui:Destroy()
     end
@@ -2405,6 +3201,7 @@ function UI.newWindow(opts)
             end
             page.Visible = true
             applyFilter(tab)
+            if stage and stage.on and stage.tab ~= tab then stage.selectTab(tab) end
             if window._paintEmblem then window._paintEmblem(false) end
             if btn.Parent and layoutShown then
                 local by = btn.AbsolutePosition.Y - sideScroll.AbsolutePosition.Y + sideScroll.CanvasPosition.Y
@@ -2488,8 +3285,14 @@ function UI.newWindow(opts)
             mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 11) }, body)
             mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
 
+            -- in the 3D layout the section sits in its own window, so ask where it is right now
+            local function setScroll(on)
+                local s = sec.Parent
+                if s and s:IsA("ScrollingFrame") then s.ScrollingEnabled = on end
+            end
+
             local section = { Frame = sec }
-            local secObj = { frame = sec, name = string.lower(sname), items = {}, dividers = {}, check = makeCheck(so, sname), shown = true }
+            local secObj = { frame = sec, title = sname, head = head, home = scroll, part = STAGE_SPOTS[so.Part] and so.Part or nil, name = string.lower(sname), items = {}, dividers = {}, check = makeCheck(so, sname), shown = true }
             tab.sections[#tab.sections + 1] = secObj
             local n = 0
             local lastDivider = true
@@ -2720,9 +3523,9 @@ function UI.newWindow(opts)
                         fire(o.Callback, value)
                     end
                 end, function()
-                    scroll.ScrollingEnabled = false
+                    setScroll(false)
                 end, function()
-                    scroll.ScrollingEnabled = true
+                    setScroll(true)
                 end)
 
                 local api = {}
@@ -2868,7 +3671,7 @@ function UI.newWindow(opts)
                         window:ClosePopup()
                     else
                         playSound("Click")
-                        local w = box.AbsoluteSize.X / scale
+                        local w = box.AbsoluteSize.X / scaleOf(box)
                         local h = math.max(1, math.min(#values, 6)) * ITEM + 4
                         openPopup(menu, box, w, h, false, onClose)
                         menu.Size = OFF(w, 0)
@@ -3064,14 +3867,14 @@ function UI.newWindow(opts)
                     place()
                 end, function(p)
                     dragX, dragY, startYaw, startPitch = p.X, p.Y, yaw, pitch
-                    scroll.ScrollingEnabled = false
+                    setScroll(false)
                 end, function()
                     dragX = nil
-                    scroll.ScrollingEnabled = true
+                    setScroll(true)
                 end)
                 local over = false
-                vp.MouseEnter:Connect(function() over = true; scroll.ScrollingEnabled = false end)
-                vp.MouseLeave:Connect(function() over = false; scroll.ScrollingEnabled = true end)
+                vp.MouseEnter:Connect(function() over = true; setScroll(false) end)
+                vp.MouseLeave:Connect(function() over = false; setScroll(true) end)
                 connect(UIS.InputChanged, function(i)
                     if over and i.UserInputType == Enum.UserInputType.MouseWheel then
                         zoom = math.clamp(zoom - i.Position.Z * 0.1, 0.5, 2.5)
@@ -3080,7 +3883,7 @@ function UI.newWindow(opts)
                 end)
                 if o.Spin then
                     connect(RunService.RenderStepped, function(dt)
-                        if model and not dragX and root.Visible and vp.Visible then
+                        if model and not dragX and showing() and vp.Visible then
                             yaw = yaw + dt * 0.6
                             place()
                         end
@@ -3332,7 +4135,7 @@ function UI.newWindow(opts)
                             frame.AutomaticSize = Enum.AutomaticSize.None
                             frame.Size = U2(1, 0, 0, 0)
                             refreshSection(secObj, window.query)
-                            local h = inner.AbsoluteSize.Y / math.max(scale, 0.01)
+                            local h = inner.AbsoluteSize.Y / scaleOf(inner)
                             if h <= 0 then
                                 frame.AutomaticSize = Enum.AutomaticSize.Y
                                 return
@@ -3346,7 +4149,7 @@ function UI.newWindow(opts)
                             end)
                             tw:Play()
                         else
-                            local h = frame.AbsoluteSize.Y / math.max(scale, 0.01)
+                            local h = frame.AbsoluteSize.Y / scaleOf(frame)
                             frame.AutomaticSize = Enum.AutomaticSize.None
                             frame.Size = U2(1, 0, 0, h)
                             local tw = animate(frame, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Size = U2(1, 0, 0, 0) })
@@ -3686,6 +4489,50 @@ function UI.newWindow(opts)
         return themeSec, fxSec
     end
 
+    stage = makeStage({
+        window = window, gui = gui, overlay = overlay, connect = connect, playSound = playSound, tooltip = attachTooltip, refresh = refreshSection,
+        title = function() return title.Text end,
+        floats = function(on)
+            wm.Visible = on and THEME.watermark and true or false
+            kbl.Visible = on and THEME.keybindList and true or false
+        end,
+        followPopup = function() if popup and popup.place then popup.place() end end,
+    })
+    window.Stage = stage
+    reg(overlay, function()
+        local want = THEME.layout == "Character"
+        if stage.on == want then return end
+        if want then
+            searchBox.Text = ""
+            root.Visible, dim.Visible, sliding = false, false, false
+            stage.enable(true)
+            stage.show(open)
+        else
+            stage.enable(false)
+            root.Visible, overlay.Visible = open, open
+            rootScale.Scale = scale
+            applyFilter(window.current)
+        end
+    end)
+    -- picking the layout by hand also brings the blue look, but only over the untouched default colours
+    local flatLook = nil
+    function window._pickLayout(name)
+        local was = THEME.layout
+        THEME.layout = name
+        if name == "Character" and was ~= name then
+            local stock = true
+            for k, c in pairs(PRESETS.Imperium) do stock = stock and THEME[k] == c end
+            if stock then
+                flatLook = true
+                for k, c in pairs(PRESETS.Hologram) do THEME[k] = c end
+            end
+        elseif was == "Character" and name ~= was and flatLook then
+            flatLook = nil
+            for k, c in pairs(PRESETS.Imperium) do THEME[k] = c end
+        end
+        ApplyTheme()
+    end
+
     local settingsTab = window:AddTab({ Name = "Settings", Internal = true })
     window.SettingsTab = settingsTab
     window._lastTab = nil
@@ -3706,9 +4553,14 @@ function UI.newWindow(opts)
         { Name = "Hide", Tooltip = "Hide the menu (menu key opens it)", Callback = function() window:SetOpen(false) end },
     })
     local layoutPick = iface:AddDropdown({
-        Name = "Tab layout", Values = { "Top", "Split" }, Default = THEME.layout, Save = false,
-        Tooltip = "Top keeps the tabs in a bar, Split gives them a side panel",
-        Callback = function(v) THEME.layout = v; ApplyTheme() end,
+        Name = "Tab layout", Values = { "Top", "Split", "Character" }, Default = THEME.layout, Save = false,
+        Tooltip = "Top keeps the tabs in a bar, Split gives them a side panel, Character floats every section around your body in 3D",
+        Callback = function(v) window._pickLayout(v); syncAppearance() end,
+    })
+    local bodyPick = iface:AddDropdown({
+        Name = "Character shown", Values = STAGE_WHO, Default = THEME.stage, Save = false, Divider = false, DependsOn = layoutPick, Value = "Character",
+        Tooltip = "Auto uses your real body when the camera can see it, and a hologram of it in first person",
+        Callback = function(v) THEME.stage = v end,
     })
     local threeToggle = iface:AddToggle({
         Name = "3D mode", Default = THEME.threeD, Save = false,
@@ -3717,7 +4569,7 @@ function UI.newWindow(opts)
     })
     local dimSlider = iface:AddSlider({
         Name = "Dim amount", Min = 0, Max = 90, Default = math.floor(THEME.dim * 100 + 0.5), Suffix = "%", Save = false,
-        DependsOn = threeToggle, Tooltip = "How dark the game gets behind the window",
+        Tooltip = "How dark the game gets behind the menu (3D mode and the Character layout)",
         Callback = function(v) THEME.dim = v / 100; ApplyTheme() end,
     })
     local soundToggle = iface:AddToggle({
@@ -3744,6 +4596,7 @@ function UI.newWindow(opts)
     })
     syncers[#syncers + 1] = function()
         layoutPick:Set(THEME.layout, true)
+        bodyPick:Set(THEME.stage, true)
         threeToggle:Set(THEME.threeD, true)
         dimSlider:Set(math.floor(THEME.dim * 100 + 0.5), true)
         soundToggle:Set(THEME.sounds, true)
@@ -3763,7 +4616,7 @@ function UI.newWindow(opts)
     about:AddParagraph({ Title = "Imperium UI v" .. UI.Version, Text = "Click the emblem to get back to your tabs." })
     about:AddParagraph({
         Title = "What's new",
-        Text = "Higher Jump font, brush and skull assets, split tab layout, 3D mode, config overwrite, per-control settings, conditional controls.",
+        Text = "Character layout: every section is a floating 3D window tied to your body. Pick it under Tab layout.",
     })
 
     window:AddConfigSection(settingsTab, "Right")
