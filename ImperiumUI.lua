@@ -53,7 +53,8 @@ local THEME = {
     layout      = "Top",
     threeD      = false,
     dim         = 0.45,
-    stage       = "Auto",
+    stage       = "My character",
+    stageMax    = 1,
 }
 
 local FONT_NAMES = { "RobotoMono", "Code", "Gotham", "Ubuntu", "SourceSans", "Roboto", "Montserrat", "Nunito", "Michroma", "Arcade", "HigherJump" }
@@ -84,7 +85,7 @@ local PRESETS = {
     Royal    = { accent = rgb(100, 150, 255), bg = rgb(14, 16, 23), panel = rgb(10, 11, 17), box = rgb(21, 24, 33), popup = rgb(19, 22, 31), stroke = rgb(62, 70, 98), text = rgb(230, 234, 245), subtext = rgb(140, 146, 168) },
     Amethyst = { accent = rgb(180, 120, 255), bg = rgb(18, 14, 23), panel = rgb(12, 10, 17), box = rgb(27, 21, 34), popup = rgb(25, 19, 32), stroke = rgb(80, 64, 100), text = rgb(238, 232, 245), subtext = rgb(155, 145, 170) },
     Frost    = { accent = rgb(140, 220, 255), bg = rgb(15, 19, 23), panel = rgb(10, 13, 16), box = rgb(22, 28, 33), popup = rgb(20, 26, 31), stroke = rgb(66, 84, 98), text = rgb(232, 240, 246), subtext = rgb(142, 158, 170) },
-    Hologram = { accent = rgb(92, 190, 255),  bg = rgb(30, 40, 56), panel = rgb(38, 54, 78), box = rgb(24, 36, 54), popup = rgb(22, 32, 48), stroke = rgb(78, 116, 156), text = rgb(236, 243, 250), subtext = rgb(160, 182, 206) },
+    Hologram = { accent = rgb(92, 190, 255),  bg = rgb(30, 40, 56), panel = rgb(38, 54, 78), box = rgb(24, 36, 54), popup = rgb(22, 32, 48), stroke = rgb(78, 116, 156), text = rgb(236, 243, 250), subtext = rgb(190, 207, 226) },
     Mono     = { accent = rgb(225, 225, 225), bg = rgb(16, 16, 16), panel = rgb(11, 11, 11), box = rgb(23, 23, 23), popup = rgb(21, 21, 21), stroke = rgb(78, 78, 78), text = rgb(238, 238, 238), subtext = rgb(150, 150, 150) },
 }
 
@@ -111,7 +112,7 @@ local function snapshotAppearance()
     t.opacity, t.watermark, t.keybindList = THEME.opacity, THEME.watermark, THEME.keybindList
     t.font, t.gradient, t.sounds, t.volume = THEME.font, THEME.gradient, THEME.sounds, THEME.volume
     t.ripple, t.performance, t.console, t.captureOutput = THEME.ripple, THEME.performance, THEME.console, THEME.captureOutput
-    t.layout, t.threeD, t.dim, t.stage = THEME.layout, THEME.threeD, THEME.dim, THEME.stage
+    t.layout, t.threeD, t.dim, t.stage, t.stageMax = THEME.layout, THEME.threeD, THEME.dim, THEME.stage, THEME.stageMax
     return t
 end
 
@@ -918,7 +919,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.16",
+    Version = "2.17",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -1231,8 +1232,8 @@ end
 -- the 3D layout ("Character"): every section is its own small window floating around your character.
 -- The windows are real SurfaceGuis in the world, placed in front of the camera each frame, and thin
 -- lines tie each one to the body. ctx holds the few things it needs from newWindow.
-local STAGE_WHO = { "Auto", "Hologram", "My character" }
-local STAGE_PPU = 60      -- window pixels per stage unit
+local STAGE_WHO = { "My character", "Keep my camera", "Hologram" }
+local STAGE_PPU = 50      -- window pixels per stage unit
 local STAGE_RES = 2       -- windows are drawn at 2x and shrunk, so text stays sharp
 local STAGE_HALF = 5.5    -- stage units from the middle of the screen to its top
 local STAGE_TITLE = 28
@@ -1273,6 +1274,7 @@ local function makeStage(ctx)
 
     local cam, vw, vh, tanHalf, depth, fitK, px = nil, 1280, 720, 1, 7, 1, 60
     local layer, view, viewCam, model, pairsOf, dimFx, modal
+    local softFx, lamp, lampPart, outline, grab
     local clock, tick, seq, dirty, yaw = 0, 0, 0, true, 0
     local holoTan = math.tan(math.rad(15))
     local bodyAt, bodyUnit, realBody = V2(0, 0), 1, false
@@ -1334,23 +1336,118 @@ local function makeStage(ctx)
         model, pairsOf = clone, list
     end
 
+    ------------------------------------------------------------------ the view of your real body
+    -- Only what you SEE moves. Before the game's own scripts run each frame the camera is put back
+    -- where they left it, so walking, aiming and looking keep working from the real camera.
+    local shot = { on = false, angle = 0, seen = {}, parts = {}, at = 0 }
+    local BODY_SHARE = 0.44     -- how much of the screen height the body takes
+    local BODY_FOV = 60
+
+    local function bodyRoot()
+        local char = LP and LP.Character
+        local r = char and char:FindFirstChild("HumanoidRootPart")
+        return r and r:IsA("BasePart") and r or nil, char
+    end
+    local function clearTo(from, dir, far, char)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { char, cam }
+        local hit = workspace:Raycast(from, dir * (far + 0.6), params)
+        return hit and math.max((hit.Position - from).Magnitude - 0.6, 0) or far
+    end
+    local function viewDir(a) return Vector3.new(math.sin(a), 0.1, math.cos(a)).Unit end
+    local FULL = 5 / (BODY_SHARE * 2 * math.tan(math.rad(BODY_FOV / 2)))
+    -- in front of you if there is room, otherwise the nearest side that has it
+    local function pickAngle()
+        local r, char = bodyRoot()
+        if not r then return end
+        local f = r.CFrame.LookVector
+        local front, best, bestFar = math.atan2(f.X, f.Z), nil, -1
+        for _, off in ipairs({ 0, 25, -25, 50, -50, 80, -80, 120, -120, 180 }) do
+            local far = clearTo(r.Position, viewDir(front + math.rad(off)), FULL, char)
+            if far > bestFar + 0.3 then best, bestFar = front + math.rad(off), far end
+            if far >= FULL - 0.01 then break end
+        end
+        shot.angle, shot.far = best or front, math.max(bestFar, 3)
+        yaw = 0
+    end
+    -- first: hand the game its own camera back
+    local function giveCamera()
+        if not shot.on or not cam then return end
+        shot.on = false
+        -- if the game itself moved the camera in between, its value stays
+        if cam.CFrame == shot.myCf then cam.CFrame = shot.cf end
+        if cam.FieldOfView == shot.myFov then cam.FieldOfView = shot.fov end
+    end
+    -- last: remember the game's camera, then look at the body
+    local function takeCamera(dt)
+        local r, char = bodyRoot()
+        if THEME.stage ~= "My character" or not r then return false end
+        if not shot.on then shot.cf, shot.fov = cam.CFrame, cam.FieldOfView end
+        shot.on = true
+        local dir = viewDir(shot.angle + yaw)
+        local far = math.max(clearTo(r.Position, dir, FULL, char), 3)
+        shot.far = shot.far and shot.far + (far - shot.far) * math.min(1, dt * 8) or far
+        local fov = math.clamp(math.deg(2 * math.atan(5 / (BODY_SHARE * 2 * shot.far))), 20, 85)
+        local want = CFrame.lookAt(r.Position + dir * shot.far, r.Position)
+        local k = Stage.vis > 0.985 and 1 or Stage.vis * Stage.vis * (3 - 2 * Stage.vis)
+        if k < 1 and (shot.cf.Position - r.Position).Magnitude < 60 then
+            -- swing around the body from where you were looking, instead of flying through it
+            local a, b = shot.cf.LookVector, -dir
+            local ya, yb = math.atan2(a.X, a.Z), math.atan2(b.X, b.Z)
+            local pa, pb = math.asin(math.clamp(a.Y, -1, 1)), math.asin(b.Y)
+            local yw = ya + ((yb - ya + math.pi) % (2 * math.pi) - math.pi) * k
+            local pt = pa + (pb - pa) * k
+            local d = Vector3.new(math.sin(yw) * math.cos(pt), math.sin(pt), math.cos(yw) * math.cos(pt))
+            local at = shot.cf.Position:Lerp(r.Position, k) - d * (shot.far * k)
+            want = CFrame.lookAt(at, at + d)
+        end
+        cam.CFrame = want
+        cam.FieldOfView = shot.fov + (fov - shot.fov) * k
+        shot.myCf, shot.myFov = cam.CFrame, cam.FieldOfView
+        -- first person hides your own body, so show it while the menu is up
+        if clock - shot.at > 0.5 then
+            shot.at, shot.parts = clock, {}
+            for _, d in ipairs(char:GetDescendants()) do
+                if d:IsA("BasePart") then shot.parts[#shot.parts + 1] = d end
+            end
+        end
+        for _, d in ipairs(shot.parts) do
+            local m = d.LocalTransparencyModifier
+            if m > 0 then
+                if shot.seen[d] == nil then shot.seen[d] = m end
+                d.LocalTransparencyModifier = 0
+            end
+        end
+        return true
+    end
+    local function dropCamera()
+        giveCamera()
+        for d, m in pairs(shot.seen) do
+            pcall(function() d.LocalTransparencyModifier = m end)
+        end
+        shot.seen, shot.parts, shot.at = {}, {}, -1
+    end
+
     -- where the body is drawn right now, in stage units
     local function placeBody()
         local char = LP and LP.Character
         local rootPart = char and char:FindFirstChild("HumanoidRootPart")
-        realBody = false
-        if rootPart and THEME.stage ~= "Hologram" then
-            local rel = cam.CFrame:PointToObjectSpace(rootPart.Position)
-            local far = -rel.Z
-            if far > (THEME.stage == "Auto" and 5 or 2.5) then
-                realBody = true
-                bodyUnit = depth / far
-                bodyAt = V2(rel.X, rel.Y) * (depth / far)
-            end
+        realBody = rootPart ~= nil and THEME.stage ~= "Hologram"
+        view.Visible = THEME.stage == "Hologram"
+        if view.Visible and not model and clock - (Stage.tried or -9) > 1 then
+            Stage.tried = clock
+            loadModel()
         end
-        view.Visible = not realBody
         if realBody or not rootPart then
-            if not rootPart then bodyAt, bodyUnit = V2(0, 0), 1 end
+            bodyAt, bodyUnit = V2(0, 0), 1
+            if realBody then
+                local rel = cam.CFrame:PointToObjectSpace(rootPart.Position)
+                if -rel.Z > 1.5 then
+                    bodyUnit = depth / -rel.Z
+                    bodyAt = V2(rel.X, rel.Y) * bodyUnit
+                end
+            end
             return
         end
         bodyAt, bodyUnit = V2(0, 0), fitK
@@ -1438,7 +1535,7 @@ local function makeStage(ctx)
         local bodyGrad = mk("UIGradient", { Rotation = 60 }, body)
         local edge = mk("UIStroke", { Thickness = 1.5, LineJoinMode = Enum.LineJoinMode.Miter, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, body)
         local shine = {}
-        for i, s in ipairs({ { 0.62, 70, 0.95 }, { 0.86, 26, 0.965 } }) do
+        for i, s in ipairs({ { 0.72, 60, 0.975 } }) do
             shine[i] = mk("Frame", {
                 AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(s[1], 0.5), Size = OFF(s[2], 1200), Rotation = 34,
                 BorderSizePixel = 0, BackgroundColor3 = WHITE, BackgroundTransparency = s[3],
@@ -1457,8 +1554,8 @@ local function makeStage(ctx)
         reg(body, function(x)
             local a = THEME.accent
             x.BackgroundColor3 = WHITE
-            x.BackgroundTransparency = THEME.mode == "solid" and 0 or 0.1
-            bodyGrad.Color = ColorSequence.new(THEME.bg:Lerp(a, 0.05), THEME.panel:Lerp(a, 0.2))
+            x.BackgroundTransparency = THEME.mode == "solid" and 0 or 0.04
+            bodyGrad.Color = ColorSequence.new(THEME.bg:Lerp(BLACK, 0.12), THEME.bg:Lerp(a, 0.08))
             edge.Color = a:Lerp(WHITE, 0.25)
             barGrad.Color = ColorSequence.new(a:Lerp(BLACK, 0.72), a:Lerp(BLACK, 0.42))
             barLine.BackgroundColor3 = a
@@ -1500,7 +1597,7 @@ local function makeStage(ctx)
 
         p.scroll = mk("ScrollingFrame", {
             Position = OFF(0, STAGE_TITLE), Size = U2(1, 0, 1, -STAGE_TITLE), BackgroundTransparency = 1, BorderSizePixel = 0,
-            ScrollBarThickness = 3, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 2,
+            ScrollBarThickness = 5, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 2,
             ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
         }, body)
         reg(p.scroll, function(x) x.ScrollBarImageColor3 = THEME.accent end)
@@ -1565,20 +1662,21 @@ local function makeStage(ctx)
             if not sec.panel.gone then return Stage.front(sec.panel) end
             destroyPanel(sec.panel)
         end
-        local col
-        if #docked(1) < 2 then col = 1 elseif #docked(-1) < 2 then col = -1 end
-        if not col then
-            local oldest
-            for _, c in ipairs({ 1, -1 }) do
-                for _, q in ipairs(docked(c)) do
-                    if not q.nav and (not oldest or q.n < oldest.n) then oldest = q end
-                end
-            end
-            if not oldest then return end
-            col = oldest.col
-            Stage.close(oldest)
+        -- one section next to the menu (more if "Windows at once" allows it), the oldest makes room
+        local max = math.clamp(tonumber(THEME.stageMax) or 1, 1, 3)
+        local open = {}
+        for _, c in ipairs({ 1, -1 }) do
+            for _, q in ipairs(docked(c)) do if not q.nav then open[#open + 1] = q end end
         end
-        local p = newPanel({ Title = sec.title, W = 300, Sec = sec, Tab = tab, Part = sec.part or stagePartFor(sec.title), X = col, Delay = delay })
+        table.sort(open, function(x, y) return x.n < y.n end)
+        for i = 1, #open - max + 1 do Stage.close(open[i]) end
+        local col = #docked(1) < (max == 3 and 2 or 1) and 1 or -1
+        -- a section with a single settings list shows it right away
+        if not sec.seen then
+            sec.seen = true
+            if #sec.groups == 1 then sec.groups[1](true) end
+        end
+        local p = newPanel({ Title = sec.title, W = 330, Sec = sec, Tab = tab, Part = sec.part or stagePartFor(sec.title), X = col, Delay = delay })
         p.col = col
         dirty = true
         return p
@@ -1589,10 +1687,10 @@ local function makeStage(ctx)
         for _, p in ipairs(Stage.panels) do
             if not p.nav and not p.free and p.tab ~= tab then Stage.close(p) end
         end
-        Stage.auto = { tab = tab, left = 3, done = {} }
+        Stage.auto = { tab = tab, left = math.clamp(tonumber(THEME.stageMax) or 1, 1, 3), n = 0, done = {} }
         Stage.fill()
     end
-    -- the first three sections of a tab open by themselves, also when the script adds them later
+    -- the first section(s) of a tab open by themselves, also when the script adds them later
     function Stage.fill()
         local a = Stage.auto
         if not a then return end
@@ -1602,8 +1700,8 @@ local function makeStage(ctx)
                 ctx.refresh(sec, "")
                 a.done[sec] = true
                 if sec.shown then
-                    a.left = a.left - 1
-                    Stage.openSection(a.tab, sec, (3 - a.left) * 0.07)
+                    a.left, a.n = a.left - 1, a.n + 1
+                    Stage.openSection(a.tab, sec, a.n * 0.07)
                 end
             end
         end
@@ -1617,8 +1715,8 @@ local function makeStage(ctx)
             BackgroundColor3 = THEME.accent, BackgroundTransparency = on and 0.72 or 1,
         }, navList)
         local l = mk("TextLabel", {
-            Position = OFF(indent, 0), Size = U2(1, -indent - 22, 1, 0), BackgroundTransparency = 1, Font = FONT, TextSize = indent > 30 and 12 or 14,
-            Text = str, TextColor3 = (on or indent <= 30) and THEME.text or THEME.subtext,
+            Position = OFF(indent, 0), Size = U2(1, -indent - 22, 1, 0), BackgroundTransparency = 1, Font = FONT, TextSize = indent > 30 and 13 or 15,
+            Text = str, TextColor3 = THEME.text,
             TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
         }, b)
         if CUSTOM_FACE then l.FontFace = CUSTOM_FACE end
@@ -1635,12 +1733,13 @@ local function makeStage(ctx)
         local function sectionRow(tab, sec, showTab)
             order = order + 1
             local on = sec.panel ~= nil and not sec.panel.gone
-            local b = navRow(order, 22, showTab and (sec.title .. "  (" .. tab.Name .. ")") or sec.title, false, 34, function()
+            local b = navRow(order, 25, showTab and (sec.title .. "  (" .. tab.Name .. ")") or sec.title, on, 34, function()
                 Stage.auto = nil
                 if sec.panel and not sec.panel.gone then Stage.close(sec.panel) else Stage.openSection(tab, sec) end
             end)
-            local d = mk("Frame", { AnchorPoint = V2(0.5, 0.5), Position = U2(0, 22, 0.5, 0), Size = OFF(7, 7), BorderSizePixel = 0, BackgroundColor3 = THEME.accent, BackgroundTransparency = on and 0 or 1 }, b)
-            mk("UIStroke", { Thickness = 1, Color = THEME.accent, Transparency = on and 0 or 0.5, LineJoinMode = Enum.LineJoinMode.Miter }, d)
+            if on then
+                mk("Frame", { Position = OFF(20, 5), Size = U2(0, 3, 1, -10), BorderSizePixel = 0, BackgroundColor3 = look(WHITE, 0.25) }, b)
+            end
             b.Name = "Section"
         end
         local all = {}
@@ -1659,7 +1758,7 @@ local function makeStage(ctx)
         for _, t in ipairs(all) do
             order = order + 1
             local on = Stage.tab == t
-            local b = navRow(order, 34, t.Internal and "UI settings" or t.Name, on, 14, function()
+            local b = navRow(order, 32, t.Internal and "UI settings" or t.Name, on, 14, function()
                 if t.Internal then window:OpenSettings() else t.Select() end
             end)
             if on then
@@ -1683,7 +1782,7 @@ local function makeStage(ctx)
         mk("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 9) }, navList)
         mk("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, navList)
         navSearch = mk("TextBox", {
-            Size = U2(1, 0, 0, 22), LayoutOrder = -1, BorderSizePixel = 0, Font = FONT, TextSize = 12, Text = Stage.query, PlaceholderText = "Search...",
+            Size = U2(1, 0, 0, 27), LayoutOrder = -1, BorderSizePixel = 0, Font = FONT, TextSize = 13, Text = Stage.query, PlaceholderText = "Search for a function...",
             ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left,
         }, navList)
         mk("UIPadding", { PaddingLeft = UDim.new(0, 8) }, navSearch)
@@ -1706,7 +1805,6 @@ local function makeStage(ctx)
         f.Rotation = math.deg(math.atan2(d.Y, d.X))
     end
     local function layoutColumns()
-        local colX = math.min(6.1 * fitK, STAGE_HALF * vw / vh - 2.7 * fitK)
         for _, col in ipairs({ -1, 1 }) do
             local list = docked(col)
             local room = (STAGE_HALF * 2 - 1.8) / fitK * STAGE_PPU - 24 * math.max(0, #list - 1)
@@ -1732,7 +1830,7 @@ local function makeStage(ctx)
             local y = total / STAGE_PPU * fitK / 2
             for _, p in ipairs(list) do
                 local h = p.goal / STAGE_PPU * fitK
-                p.tx, p.ty = col * colX, y - h / 2
+                p.tx, p.ty = col * (STAGE_HALF * vw / vh - (p.w / STAGE_PPU / 2 + 0.45) * fitK), y - h / 2
                 y = y - h - 24 / STAGE_PPU * fitK
             end
         end
@@ -1749,20 +1847,34 @@ local function makeStage(ctx)
         if not cam then return end
         clock, tick = clock + dt, tick + dt
         local goal = Stage.open and 1 or 0
-        Stage.vis = Stage.vis + (goal - Stage.vis) * math.min(1, dt * 9)
+        Stage.vis = Stage.vis + (goal - Stage.vis) * (THEME.performance and 1 or math.min(1, dt * (goal == 1 and 7 or 12)))
         if goal == 0 and Stage.vis < 0.02 then return Stage.sleep() end
+        local live = takeCamera(dt)
 
         local vp = cam.ViewportSize
         vw, vh = math.max(vp.X, 1), math.max(vp.Y, 1)
         tanHalf = math.tan(math.rad(cam.FieldOfView) / 2)
         depth = STAGE_HALF / tanHalf
         px = vh / 2 / STAGE_HALF
-        fitK = math.min(1, STAGE_HALF * vw / vh / 8.9)
+        fitK = math.min(1, STAGE_HALF * vw / vh / 9.3)
 
         placeBody()
         view.ImageTransparency = 1 - Stage.vis
-        dimFx.Brightness = -(tonumber(THEME.dim) or 0.45) * 0.5 * Stage.vis
-        dimFx.Saturation = -0.35 * Stage.vis
+        -- your body stays sharp and lit, what is behind it goes dark and soft
+        local dimBy = tonumber(THEME.dim) or 0.45
+        dimFx.Brightness = -dimBy * (live and 0.22 or 0.5) * Stage.vis
+        dimFx.Saturation = -0.3 * Stage.vis
+        softFx.Enabled = live and not THEME.performance
+        lamp.Enabled = live
+        outline.Enabled = live
+        if live then
+            local r, char = bodyRoot()
+            softFx.FocusDistance, softFx.FarIntensity = shot.far, math.min(1, dimBy * 1.8) * Stage.vis
+            outline.Adornee, outline.OutlineColor = char, THEME.accent
+            outline.OutlineTransparency = 1 - 0.65 * Stage.vis
+            lampPart.CFrame = CFrame.new(cam.CFrame.Position:Lerp(r.Position, 0.45) + Vector3.new(0, 2.5, 0))
+            lamp.Brightness = 1.4 * Stage.vis
+        end
 
         if tick >= 0.1 then
             tick = 0
@@ -1786,11 +1898,8 @@ local function makeStage(ctx)
                 d.p.x, d.p.y = d.p.tx, d.p.ty
             end
         end
-        if Stage.spin then yaw = Stage.spin.yaw + (UIS:GetMouseLocation().X - Stage.spin.x) * 0.01 end
+        if Stage.spin then yaw = Stage.spin.yaw + (UIS:GetMouseLocation().X - Stage.spin.x) * -0.01 end
 
-        -- the whole stage leans a little with the mouse
-        local mu = Stage.drag and V2(0, 0) or mouseUnits()
-        local lean = THEME.performance and 0 or 0.012 * depth / 7.85
         local base = cam.CFrame
         local snap = THEME.performance and 1 or math.min(1, dt * 12)
         for i = #Stage.panels, 1, -1 do
@@ -1820,13 +1929,11 @@ local function makeStage(ctx)
                 local k = p.k
                 local size = 0.05 + 0.95 * k
                 local at = from:Lerp(V2(p.x, p.y), k)
-                if not (THEME.performance or Stage.drag) then at = at + V2(0, math.sin(clock * 1.1 + p.n) * 0.035) end
                 local wide, tall = p.w / STAGE_PPU * fitK * size, p.h / STAGE_PPU * fitK * size
                 p.part.Size = Vector3.new(wide, tall, 0.05)
                 local side = math.clamp(p.x / (6 * fitK), -1, 1)
-                local turn = -side * math.asin(math.min(0.5, 0.2 * depth / 7.85)) - mu.X * lean * 0.6
-                local tip = -mu.Y * lean
-                p.part.CFrame = base * CFrame.new(at.X, at.Y, -depth + p.z) * CFrame.Angles(tip, math.pi + turn, 0)
+                local turn = -side * math.asin(math.min(0.5, 0.055 * depth / 7.85))
+                p.part.CFrame = base * CFrame.new(at.X, at.Y, -depth + p.z) * CFrame.Angles(0, math.pi + turn, 0)
                 if p.part.Parent ~= cam then p.part.Parent = cam end
 
                 local L = p.line
@@ -1850,6 +1957,13 @@ local function makeStage(ctx)
                 end
             end
         end
+        -- a flat button would cover the 3D windows, so it steps aside while the mouse is on one
+        local m, over = mouseUnits(), false
+        for _, p in ipairs(Stage.panels) do
+            local hw, hh = p.w / STAGE_PPU * fitK / 2 + 0.12, p.h / STAGE_PPU * fitK / 2 + 0.12
+            if math.abs(m.X - p.x) < hw and math.abs(m.Y - p.y) < hh then over = true end
+        end
+        grab.Visible = Stage.open and (Stage.spin ~= nil or not over)
         ctx.followPopup()
     end
 
@@ -1860,6 +1974,7 @@ local function makeStage(ctx)
         if awake then
             awake = false
             pcall(function() RunService:UnbindFromRenderStep(bound) end)
+            pcall(function() RunService:UnbindFromRenderStep(bound .. "First") end)
         end
         for i = #Stage.panels, 1, -1 do
             if Stage.panels[i].gone then destroyPanel(Stage.panels[i]) end
@@ -1871,19 +1986,23 @@ local function makeStage(ctx)
             for _, f in ipairs(p.line) do f.Visible = false end
         end
         if layer then layer.Visible = false end
-        if dimFx then dimFx.Parent = nil end
+        if dimFx then dimFx.Parent, softFx.Parent, lampPart.Parent, outline.Parent = nil, nil, nil, nil end
+        dropCamera()
         dropModel()
     end
     local function wake()
         cam = workspace.CurrentCamera
         layer.Visible = true
-        dimFx.Parent = cam
-        loadModel()
+        dimFx.Parent, softFx.Parent, lampPart.Parent, outline.Parent = cam, cam, cam, host
+        if THEME.stage == "Hologram" then loadModel() end
+        if not awake then pickAngle() end
         local n = 0
         for _, p in ipairs(Stage.panels) do p.born = n * 0.06; n = n + 1 end
         if not awake then
             awake = true
-            RunService:BindToRenderStep(bound, Enum.RenderPriority.Last.Value, function(dt)
+            RunService:BindToRenderStep(bound .. "First", Enum.RenderPriority.First.Value, function() pcall(giveCamera) end)
+            -- after everything else that touches the camera, so the menu's view is the one you see
+            RunService:BindToRenderStep(bound, Enum.RenderPriority.Last.Value + 10, function(dt)
                 local ok, err = pcall(step, dt)
                 if not ok and Stage.err ~= err then
                     Stage.err = err
@@ -1916,15 +2035,23 @@ local function makeStage(ctx)
             viewCam.FieldOfView = 30
             viewCam.Parent = view
             view.CurrentCamera = viewCam
-            local grab = mk("TextButton", {
-                AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.13, 0.46), BackgroundTransparency = 1,
+            -- catches clicks beside the windows, so they turn the view instead of firing your gun
+            grab = mk("TextButton", {
+                Name = "Grab", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false,
                 Text = "", AutoButtonColor = false,
-            }, view)
+            }, layer)
             grab.InputBegan:Connect(function(i)
                 if isPress(i) then Stage.spin = { x = UIS:GetMouseLocation().X, yaw = yaw } end
             end)
             modal = mk("TextButton", { Size = OFF(0, 0), BackgroundTransparency = 1, Text = "", Modal = true, Visible = false }, gui)
             dimFx = mk("ColorCorrectionEffect", { Name = "ImperiumDim", Enabled = true })
+            softFx = mk("DepthOfFieldEffect", { Name = "ImperiumSoft", Enabled = false, InFocusRadius = 5, NearIntensity = 0, FarIntensity = 0 })
+            lampPart = mk("Part", {
+                Name = "ImperiumLamp", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
+                Transparency = 1, Size = Vector3.new(0.2, 0.2, 0.2),
+            })
+            lamp = mk("PointLight", { Range = 14, Brightness = 0, Shadows = false, Enabled = false }, lampPart)
+            outline = mk("Highlight", { FillTransparency = 1, OutlineTransparency = 1, DepthMode = Enum.HighlightDepthMode.Occluded, Enabled = false })
             makeNav()
             local t = window.current or window.tabs[1]
             if t then Stage.selectTab(t) end
@@ -1933,8 +2060,9 @@ local function makeStage(ctx)
             ctx.floats(true)
             Stage.sleep()
             for i = #Stage.panels, 1, -1 do destroyPanel(Stage.panels[i]) end
-            layer:Destroy(); modal:Destroy(); dimFx:Destroy()
+            layer:Destroy(); modal:Destroy(); dimFx:Destroy(); softFx:Destroy(); lampPart:Destroy(); outline:Destroy()
             layer, view, viewCam, modal, dimFx, navPanel = nil, nil, nil, nil, nil, nil
+            softFx, lamp, lampPart, outline, grab = nil, nil, nil, nil, nil
         end
     end
     function Stage.dirty() dirty = true end
@@ -1946,7 +2074,10 @@ local function makeStage(ctx)
     if LP then
         connect(LP.CharacterAdded, function()
             task.wait(1)
-            if Stage.on and awake then loadModel() end
+            if Stage.on and awake then
+                if THEME.stage == "Hologram" then loadModel() end
+                pickAngle()
+            end
         end)
     end
     return Stage
@@ -3076,6 +3207,7 @@ function UI.newWindow(opts)
         if type(t.font) == "string" and table.find(FONT_NAMES, t.font) then THEME.font = t.font end
         if t.layout == "Top" or t.layout == "Split" or t.layout == "Character" then THEME.layout = t.layout end
         if table.find(STAGE_WHO, t.stage) then THEME.stage = t.stage end
+        if tonumber(t.stageMax) then THEME.stageMax = math.clamp(math.floor(t.stageMax), 1, 3) end
         if tonumber(t.dim) then THEME.dim = math.clamp(tonumber(t.dim), 0, 0.9) end
         for _, key in ipairs({ "gradient", "sounds", "ripple", "performance", "console", "captureOutput", "threeD" }) do
             if t[key] ~= nil then THEME[key] = t[key] and true or false end
@@ -3292,7 +3424,7 @@ function UI.newWindow(opts)
             end
 
             local section = { Frame = sec }
-            local secObj = { frame = sec, title = sname, head = head, home = scroll, part = STAGE_SPOTS[so.Part] and so.Part or nil, name = string.lower(sname), items = {}, dividers = {}, check = makeCheck(so, sname), shown = true }
+            local secObj = { frame = sec, title = sname, head = head, home = scroll, part = STAGE_SPOTS[so.Part] and so.Part or nil, name = string.lower(sname), items = {}, groups = {}, dividers = {}, check = makeCheck(so, sname), shown = true }
             tab.sections[#tab.sections + 1] = secObj
             local n = 0
             local lastDivider = true
@@ -4162,6 +4294,7 @@ function UI.newWindow(opts)
                             tw:Play()
                         end
                     end
+                    secObj.groups[#secObj.groups + 1] = setOpen
                     gear.MouseButton1Click:Connect(function()
                         playSound("Click")
                         setOpen(not group.expanded)
@@ -4559,8 +4692,13 @@ function UI.newWindow(opts)
     })
     local bodyPick = iface:AddDropdown({
         Name = "Character shown", Values = STAGE_WHO, Default = THEME.stage, Save = false, Divider = false, DependsOn = layoutPick, Value = "Character",
-        Tooltip = "Auto uses your real body when the camera can see it, and a hologram of it in first person",
+        Tooltip = "My character: the view swings in front of your real body while the menu is open. Keep my camera: it does not move. Hologram: a copy of your body",
         Callback = function(v) THEME.stage = v end,
+    })
+    local maxPick = iface:AddSlider({
+        Name = "Windows at once", Min = 1, Max = 3, Default = THEME.stageMax, Save = false, Divider = false, DependsOn = layoutPick, Value = "Character",
+        Tooltip = "How many sections can be open next to the menu. A window you drag away stays and does not count",
+        Callback = function(v) THEME.stageMax = v end,
     })
     local threeToggle = iface:AddToggle({
         Name = "3D mode", Default = THEME.threeD, Save = false,
@@ -4597,6 +4735,7 @@ function UI.newWindow(opts)
     syncers[#syncers + 1] = function()
         layoutPick:Set(THEME.layout, true)
         bodyPick:Set(THEME.stage, true)
+        maxPick:Set(THEME.stageMax, true)
         threeToggle:Set(THEME.threeD, true)
         dimSlider:Set(math.floor(THEME.dim * 100 + 0.5), true)
         soundToggle:Set(THEME.sounds, true)
