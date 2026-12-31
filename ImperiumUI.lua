@@ -53,7 +53,7 @@ local THEME = {
     layout      = "Top",
     threeD      = false,
     dim         = 0.45,
-    stage       = "My character",
+    stage       = "Game camera",
     stageMax    = 1,
 }
 
@@ -919,7 +919,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.17",
+    Version = "2.18",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -1232,7 +1232,7 @@ end
 -- the 3D layout ("Character"): every section is its own small window floating around your character.
 -- The windows are real SurfaceGuis in the world, placed in front of the camera each frame, and thin
 -- lines tie each one to the body. ctx holds the few things it needs from newWindow.
-local STAGE_WHO = { "My character", "Keep my camera", "Hologram" }
+local STAGE_WHO = { "Game camera", "Front view", "Hologram" }
 local STAGE_PPU = 50      -- window pixels per stage unit
 local STAGE_RES = 2       -- windows are drawn at 2x and shrunk, so text stays sharp
 local STAGE_HALF = 5.5    -- stage units from the middle of the screen to its top
@@ -1277,7 +1277,7 @@ local function makeStage(ctx)
     local softFx, lamp, lampPart, outline, grab
     local clock, tick, seq, dirty, yaw = 0, 0, 0, true, 0
     local holoTan = math.tan(math.rad(15))
-    local bodyAt, bodyUnit, realBody = V2(0, 0), 1, false
+    local bodyAt, bodyUnit, realBody, bodySeen = V2(0, 0), 1, false, false
     local navScroll, navList, navPanel, navSearch
     local WHITE = Color3.new(1, 1, 1)
 
@@ -1382,7 +1382,7 @@ local function makeStage(ctx)
     -- last: remember the game's camera, then look at the body
     local function takeCamera(dt)
         local r, char = bodyRoot()
-        if THEME.stage ~= "My character" or not r then return false end
+        if THEME.stage ~= "Front view" or not r then return false end
         if not shot.on then shot.cf, shot.fov = cam.CFrame, cam.FieldOfView end
         shot.on = true
         local dir = viewDir(shot.angle + yaw)
@@ -1440,17 +1440,19 @@ local function makeStage(ctx)
             loadModel()
         end
         if realBody or not rootPart then
-            bodyAt, bodyUnit = V2(0, 0), 1
+            -- first person: your body is just under the screen, so the lines come up from there
+            bodyAt, bodyUnit, bodySeen = V2(0, -STAGE_HALF), 0.6, false
             if realBody then
                 local rel = cam.CFrame:PointToObjectSpace(rootPart.Position)
                 if -rel.Z > 1.5 then
+                    bodySeen = true
                     bodyUnit = depth / -rel.Z
                     bodyAt = V2(rel.X, rel.Y) * bodyUnit
                 end
             end
             return
         end
-        bodyAt, bodyUnit = V2(0, 0), fitK
+        bodyAt, bodyUnit, bodySeen = V2(0, 0), fitK, true
         if not model then return end
         -- the copy stands upright in front of its own narrow camera and copies every joint of the real one
         local base = rootPart.CFrame:Inverse()
@@ -1473,6 +1475,7 @@ local function makeStage(ctx)
             -- a low window reaches the arm instead, the line to the head would cross it
             spot, limb = STAGE_SPOTS["Right Arm"], "Arm"
         end
+        if not bodySeen then return V2(side * 0.9, 0.15 - STAGE_HALF) end
         local at
         if realBody then
             local char = LP.Character
@@ -1490,7 +1493,8 @@ local function makeStage(ctx)
         if not at then
             at = bodyAt + V2(side * math.abs(spot[1]) * math.abs(math.cos(yaw)), spot[2]) * bodyUnit
         end
-        return at + V2(side * (panel.bodyPart == "Torso" and 1.15 or 0.7) * bodyUnit, 0)
+        at = at + V2(side * (panel.bodyPart == "Torso" and 1.15 or 0.7) * bodyUnit, 0)
+        return V2(at.X, math.clamp(at.Y, 0.15 - STAGE_HALF, STAGE_HALF - 0.15))
     end
 
     ------------------------------------------------------------------ windows
@@ -1862,16 +1866,18 @@ local function makeStage(ctx)
         view.ImageTransparency = 1 - Stage.vis
         -- your body stays sharp and lit, what is behind it goes dark and soft
         local dimBy = tonumber(THEME.dim) or 0.45
-        dimFx.Brightness = -dimBy * (live and 0.22 or 0.5) * Stage.vis
+        dimFx.Brightness = -dimBy * (realBody and 0.22 or 0.5) * Stage.vis
         dimFx.Saturation = -0.3 * Stage.vis
         softFx.Enabled = live and not THEME.performance
         lamp.Enabled = live
-        outline.Enabled = live
-        if live then
-            local r, char = bodyRoot()
-            softFx.FocusDistance, softFx.FarIntensity = shot.far, math.min(1, dimBy * 1.8) * Stage.vis
-            outline.Adornee, outline.OutlineColor = char, THEME.accent
+        outline.Enabled = realBody and bodySeen
+        if outline.Enabled then
+            outline.Adornee, outline.OutlineColor = LP.Character, THEME.accent
             outline.OutlineTransparency = 1 - 0.65 * Stage.vis
+        end
+        if live then
+            local r = bodyRoot()
+            softFx.FocusDistance, softFx.FarIntensity = shot.far, math.min(1, dimBy * 1.8) * Stage.vis
             lampPart.CFrame = CFrame.new(cam.CFrame.Position:Lerp(r.Position, 0.45) + Vector3.new(0, 2.5, 0))
             lamp.Brightness = 1.4 * Stage.vis
         end
@@ -1937,7 +1943,7 @@ local function makeStage(ctx)
                 if p.part.Parent ~= cam then p.part.Parent = cam end
 
                 local L = p.line
-                local tie = show and not p.nav
+                local tie = show
                 for _, f in ipairs(L) do f.Visible = tie end
                 if tie then
                     local s = at.X < from.X and 1 or -1
@@ -1949,7 +1955,10 @@ local function makeStage(ctx)
                     local a, c = toPixels(edgeAt), toPixels(from)
                     local gap = math.abs(c.X - a.X)
                     local mid = V2(a.X + s * math.min(gap * 0.45, 60), a.Y)
-                    if (from.X - edgeAt.X) * s < 0 then mid = a end
+                    -- the body is behind this window: no line across it
+                    if (from.X - edgeAt.X) * s < 0.15 then
+                        for _, f in ipairs(L) do f.Visible = false end
+                    end
                     line(L[1], a, mid, 5); line(L[2], mid, c, 5)
                     line(L[3], a, mid, 1.5); line(L[4], mid, c, 1.5)
                     L[5].Position, L[6].Position = OFF(a.X, a.Y), OFF(c.X, c.Y)
@@ -2041,7 +2050,7 @@ local function makeStage(ctx)
                 Text = "", AutoButtonColor = false,
             }, layer)
             grab.InputBegan:Connect(function(i)
-                if isPress(i) then Stage.spin = { x = UIS:GetMouseLocation().X, yaw = yaw } end
+                if isPress(i) and THEME.stage ~= "Game camera" then Stage.spin = { x = UIS:GetMouseLocation().X, yaw = yaw } end
             end)
             modal = mk("TextButton", { Size = OFF(0, 0), BackgroundTransparency = 1, Text = "", Modal = true, Visible = false }, gui)
             dimFx = mk("ColorCorrectionEffect", { Name = "ImperiumDim", Enabled = true })
@@ -4691,8 +4700,8 @@ function UI.newWindow(opts)
         Callback = function(v) window._pickLayout(v); syncAppearance() end,
     })
     local bodyPick = iface:AddDropdown({
-        Name = "Character shown", Values = STAGE_WHO, Default = THEME.stage, Save = false, Divider = false, DependsOn = layoutPick, Value = "Character",
-        Tooltip = "My character: the view swings in front of your real body while the menu is open. Keep my camera: it does not move. Hologram: a copy of your body",
+        Name = "Character view", Values = STAGE_WHO, Default = THEME.stage, Save = false, Divider = false, DependsOn = layoutPick, Value = "Character",
+        Tooltip = "Game camera: the windows come out of your real body and the camera stays as it is. Front view: the camera swings in front of you while the menu is open. Hologram: a copy of your body",
         Callback = function(v) THEME.stage = v end,
     })
     local maxPick = iface:AddSlider({
