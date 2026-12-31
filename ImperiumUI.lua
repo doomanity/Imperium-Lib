@@ -919,7 +919,7 @@ local function b64dec(data)
 end
 
 local UI = {
-    Version = "2.18",
+    Version = "2.19",
     FontNames = FONT_NAMES,
     Theme = THEME, Registry = registry, ApplyTheme = ApplyTheme,
     Presets = PRESETS, PresetOrder = PRESET_ORDER, Effects = EFFECTS,
@@ -1275,6 +1275,43 @@ local function makeStage(ctx)
     local cam, vw, vh, tanHalf, depth, fitK, px = nil, 1280, 720, 1, 7, 1, 60
     local layer, view, viewCam, model, pairsOf, dimFx, modal
     local softFx, lamp, lampPart, outline, grab
+
+    -- Games may wipe everything inside the camera (respawn, cutscenes), and a destroyed object can never
+    -- be put back. So whatever lives there is rebuilt when it is gone.
+    local function mount(obj, build)
+        if obj and obj.Parent == cam then return obj end
+        if obj and pcall(function() obj.Parent = cam end) then return obj end
+        obj = build()
+        obj.Parent = cam
+        return obj
+    end
+    local function unmount(obj)
+        if obj then pcall(function() obj.Parent = nil end) end
+    end
+    local function buildPane()
+        return mk("Part", {
+            Name = "ImperiumPanel", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
+            Transparency = 1, Size = Vector3.new(1, 1, 0.05),
+        })
+    end
+    local function buildDim() return mk("ColorCorrectionEffect", { Name = "ImperiumDim", Enabled = true }) end
+    local function buildSoft()
+        return mk("DepthOfFieldEffect", { Name = "ImperiumSoft", Enabled = false, InFocusRadius = 5, NearIntensity = 0, FarIntensity = 0 })
+    end
+    local function buildLamp()
+        local part = buildPane()
+        part.Name, part.Size = "ImperiumLamp", Vector3.new(0.2, 0.2, 0.2)
+        lamp = mk("PointLight", { Range = 14, Brightness = 0, Shadows = false, Enabled = false }, part)
+        return part
+    end
+    local function mountFx()
+        dimFx, softFx, lampPart = mount(dimFx, buildDim), mount(softFx, buildSoft), mount(lampPart, buildLamp)
+    end
+    local function mountPane(p)
+        local was = p.part
+        p.part = mount(was, buildPane)
+        if p.part ~= was and p.gui then p.gui.Adornee = p.part end
+    end
     local clock, tick, seq, dirty, yaw = 0, 0, 0, true, 0
     local holoTan = math.tan(math.rad(15))
     local bodyAt, bodyUnit, realBody, bodySeen = V2(0, 0), 1, false, false
@@ -1513,11 +1550,7 @@ local function makeStage(ctx)
             title = o.Title, w = o.W, h = STAGE_TITLE + 8, k = 0, born = o.Delay or 0, x = o.X or 0, y = 0, z = 0, want = 1,
             bodyPart = o.Part or "Torso", n = seq, sec = o.Sec, tab = o.Tab, nav = o.Nav,
         }
-        p.part = mk("Part", {
-            Name = "ImperiumPanel", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
-            Transparency = 1, Size = Vector3.new(1, 1, 0.05),
-        })
-        p.part.Parent = cam
+        mountPane(p)
         p.gui = mk("SurfaceGui", {
             Name = "ImperiumPanel", Adornee = p.part, Face = Enum.NormalId.Front, AlwaysOnTop = true, LightInfluence = 0,
             SizingMode = Enum.SurfaceGuiSizingMode.FixedSize, CanvasSize = V2(p.w * STAGE_RES, p.h * STAGE_RES),
@@ -1866,6 +1899,7 @@ local function makeStage(ctx)
         view.ImageTransparency = 1 - Stage.vis
         -- your body stays sharp and lit, what is behind it goes dark and soft
         local dimBy = tonumber(THEME.dim) or 0.45
+        mountFx()
         dimFx.Brightness = -dimBy * (realBody and 0.22 or 0.5) * Stage.vis
         dimFx.Saturation = -0.3 * Stage.vis
         softFx.Enabled = live and not THEME.performance
@@ -1936,11 +1970,11 @@ local function makeStage(ctx)
                 local size = 0.05 + 0.95 * k
                 local at = from:Lerp(V2(p.x, p.y), k)
                 local wide, tall = p.w / STAGE_PPU * fitK * size, p.h / STAGE_PPU * fitK * size
+                mountPane(p)
                 p.part.Size = Vector3.new(wide, tall, 0.05)
                 local side = math.clamp(p.x / (6 * fitK), -1, 1)
                 local turn = -side * math.asin(math.min(0.5, 0.055 * depth / 7.85))
                 p.part.CFrame = base * CFrame.new(at.X, at.Y, -depth + p.z) * CFrame.Angles(0, math.pi + turn, 0)
-                if p.part.Parent ~= cam then p.part.Parent = cam end
 
                 local L = p.line
                 local tie = show
@@ -1990,19 +2024,20 @@ local function makeStage(ctx)
         end
         for _, p in ipairs(Stage.panels) do
             p.gui.Enabled = false
-            p.part.Parent = nil
+            unmount(p.part)
             p.k = 0
             for _, f in ipairs(p.line) do f.Visible = false end
         end
         if layer then layer.Visible = false end
-        if dimFx then dimFx.Parent, softFx.Parent, lampPart.Parent, outline.Parent = nil, nil, nil, nil end
+        unmount(dimFx); unmount(softFx); unmount(lampPart); unmount(outline)
         dropCamera()
         dropModel()
     end
     local function wake()
         cam = workspace.CurrentCamera
         layer.Visible = true
-        dimFx.Parent, softFx.Parent, lampPart.Parent, outline.Parent = cam, cam, cam, host
+        mountFx()
+        outline.Parent = host
         if THEME.stage == "Hologram" then loadModel() end
         if not awake then pickAngle() end
         local n = 0
@@ -2053,13 +2088,6 @@ local function makeStage(ctx)
                 if isPress(i) and THEME.stage ~= "Game camera" then Stage.spin = { x = UIS:GetMouseLocation().X, yaw = yaw } end
             end)
             modal = mk("TextButton", { Size = OFF(0, 0), BackgroundTransparency = 1, Text = "", Modal = true, Visible = false }, gui)
-            dimFx = mk("ColorCorrectionEffect", { Name = "ImperiumDim", Enabled = true })
-            softFx = mk("DepthOfFieldEffect", { Name = "ImperiumSoft", Enabled = false, InFocusRadius = 5, NearIntensity = 0, FarIntensity = 0 })
-            lampPart = mk("Part", {
-                Name = "ImperiumLamp", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
-                Transparency = 1, Size = Vector3.new(0.2, 0.2, 0.2),
-            })
-            lamp = mk("PointLight", { Range = 14, Brightness = 0, Shadows = false, Enabled = false }, lampPart)
             outline = mk("Highlight", { FillTransparency = 1, OutlineTransparency = 1, DepthMode = Enum.HighlightDepthMode.Occluded, Enabled = false })
             makeNav()
             local t = window.current or window.tabs[1]
@@ -2069,7 +2097,10 @@ local function makeStage(ctx)
             ctx.floats(true)
             Stage.sleep()
             for i = #Stage.panels, 1, -1 do destroyPanel(Stage.panels[i]) end
-            layer:Destroy(); modal:Destroy(); dimFx:Destroy(); softFx:Destroy(); lampPart:Destroy(); outline:Destroy()
+            layer:Destroy(); modal:Destroy(); outline:Destroy()
+            for _, o in ipairs({ dimFx or false, softFx or false, lampPart or false }) do
+                if o then o:Destroy() end
+            end
             layer, view, viewCam, modal, dimFx, navPanel = nil, nil, nil, nil, nil, nil
             softFx, lamp, lampPart, outline, grab = nil, nil, nil, nil, nil
         end
